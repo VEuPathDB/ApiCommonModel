@@ -20,17 +20,17 @@ sub new {
 	$self->setLabel($args->{label});
 	$self->setGlyph($args->{glyph});
 
-	my $store;
+	$self->setStore(ApiCommonModel::Model::JBrowseTrackConfig::GFFStore->new($args));
 
-	if($self->getApplicationType() eq 'jbrowse' || $self->getApplicationType() eq 'apollo') {
-		$store = ApiCommonModel::Model::JBrowseTrackConfig::GFFStore->new($args);
-	}	else {
-		# TODO
-		$store = ApiCommonModel::Model::JBrowseTrackConfig::GFFStore->new($args);
+	# Genome alignments split a peptide into one 'align' row per exon under its
+	# ms_peptide parent; protein alignments are single rows with no gap to draw.
+	if($self->getSequenceType() eq 'genome') {
+		$self->setGlyph("JBrowse/View/FeatureGlyph/Segments") unless(defined $self->getGlyph());
+		$self->setSubParts("align");
 	}
-
-	$self->setStore($store);
-	$self->setGlyph("JBrowse/View/FeatureGlyph/Box") unless(defined $self->getGlyph());
+	else {
+		$self->setGlyph("JBrowse/View/FeatureGlyph/Box") unless(defined $self->getGlyph());
+	}
 
 	my $detailsFunction = "{massSpecDetails}";
 	$self->setOnClickContent($detailsFunction);
@@ -51,26 +51,6 @@ sub getJBrowseStyle {
 	# $jbrowseStyle->{color} = "{massSpecColor}";
 	$jbrowseStyle->{label} = "Sample,sample,name";
 	return $jbrowseStyle;
-}
-
-
-sub getJBrowseObject{
-	my $self = shift;
-
-	my $jbrowseObject = $self->SUPER::getJBrowseObject();
-	$jbrowseObject->{subParts} = "Peptide"; 
-
-	return $jbrowseObject;
-}
-
-# TODO:
-sub getJBrowse2Object{
-	my $self = shift;
-
-	my $jbrowse2Object = $self->SUPER::getJBrowse2Object();
-
-
-	return $jbrowse2Object;
 }
 
 
