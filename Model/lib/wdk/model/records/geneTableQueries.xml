@@ -224,6 +224,51 @@
       </sql>
     </sqlQuery>
 
+    <!-- Transcript Details: one row per transcript with its CDS coordinates (exons for
+         non-coding transcripts), as in the legacy JBrowse gene popup. Shown in the JBrowse
+         gene popup (embed-record ?tables=) and on the gene page. -->
+    <sqlQuery name="TranscriptDetails">
+      <column name="source_id"/>
+      <column name="project_id"/>
+      <column name="transcript_id"/>
+      <column name="transcript_type"/>
+      <column name="segments"/>
+      <column name="coordinates"/>
+      <sql>
+        <![CDATA[
+          SELECT f.source_id
+               , '@PROJECT_ID@' AS project_id
+               , f.transcript_id
+               , CASE WHEN (ta.transcript_type LIKE 'pseudogen%' OR ta.gene_type LIKE 'pseudogen%' OR ta.so_term_name LIKE 'pseudogen%') THEN 'pseudogenic_transcript'
+                      ELSE ta.transcript_type END AS transcript_type
+               , CASE WHEN f.has_cds THEN 'CDS' ELSE 'Exons' END || ' (' || count(*) || ')' AS segments
+               , string_agg(CASE WHEN f.is_reversed = 1 THEN 'complement(' || f.gm_end || '..' || f.gm_start || ')'
+                                 ELSE f.gm_start || '..' || f.gm_end END,
+                            '<br/>'
+                            ORDER BY CASE WHEN f.is_reversed = 1 THEN -1 * f.gm_start ELSE f.gm_start END) AS coordinates
+          FROM (
+            SELECT gm.source_id
+                 , trim(tx.transcript_id) AS transcript_id
+                 , lower(gm.type) AS type
+                 , gm.gm_start
+                 , gm.gm_end
+                 , gm.is_reversed
+                 -- coding transcripts list their CDS; non-coding transcripts list their exons
+                 , bool_or(lower(gm.type) = 'cds') OVER (PARTITION BY gm.source_id, trim(tx.transcript_id)) AS has_cds
+            FROM webready.GeneModelDump_p gm
+               , unnest(string_to_array(gm.transcript_ids, ',')) AS tx(transcript_id)
+            WHERE gm.org_abbrev IN (%%PARTITION_KEYS%%)
+              AND lower(gm.type) IN ('cds', 'exon')
+          ) f
+          LEFT JOIN webready.TranscriptAttributes_p ta ON ta.source_id = f.transcript_id
+                                                     AND ta.org_abbrev IN (%%PARTITION_KEYS%%)
+          WHERE f.type = CASE WHEN f.has_cds THEN 'cds' ELSE 'exon' END
+          GROUP BY f.source_id, f.transcript_id, ta.transcript_type, ta.gene_type, ta.so_term_name, f.has_cds
+          ORDER BY f.source_id, f.transcript_id
+        ]]>
+      </sql>
+    </sqlQuery>
+
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
     <!-- Gene Model -->
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->

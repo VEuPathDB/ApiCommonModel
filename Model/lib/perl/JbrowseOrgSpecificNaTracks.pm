@@ -697,7 +697,7 @@ sub addGenes {
  	       onClick => {
 		   action => "iframeDialog",
 		   hideIframeDialogUrl => JSON::true,
-		   url => "/a/app/embed-record/gene/{id}?tables=GeneTranscripts,GOTerms,PubMed",
+		   url => "/a/app/embed-record/gene/{id}?tables=GeneTranscripts,TranscriptDetails,GOTerms,PubMed",
 	       },
   };
   push (@{$result->{tracks}}, $track);
