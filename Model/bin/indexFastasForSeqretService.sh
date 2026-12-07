@@ -143,15 +143,20 @@ addReferenceGenomes(){
 
 # orthomcl proteins: the single aa_seqs file on the OrthoMCL staging download site.
 # The config's OrthoMCL row gives the staging dir, as for the genomic sites.
+# The file carries the release in its name (aa_seqs_OrthoMCL-9.0.fasta.gz; earlier
+# aa_seqs_OrthoMCL-CURRENT.fasta.gz), so match any release and require exactly one.
 findOrthomclFastas(){
   config="$1"
   awk '$1 == "OrthoMCL" {print $2}' $config \
   | while read -r ORTHO_STAGING_DIR; do
-      ORTHOMCL_FASTA=${ORTHO_STAGING_DIR%/}/downloadSite/OrthoMCL/release-CURRENT/aa_seqs_OrthoMCL-CURRENT.fasta.gz
-      if [ -f "$ORTHOMCL_FASTA" ]; then
-        echo "$ORTHOMCL_FASTA"
+      RELEASE_DIR=${ORTHO_STAGING_DIR%/}/downloadSite/OrthoMCL/release-CURRENT
+      ORTHOMCL_FASTAS=( "$RELEASE_DIR"/aa_seqs_OrthoMCL-*.fasta.gz )
+      if [ ${#ORTHOMCL_FASTAS[@]} -eq 1 ] && [ -f "${ORTHOMCL_FASTAS[0]}" ]; then
+        echo "${ORTHOMCL_FASTAS[0]}"
+      elif [ -f "${ORTHOMCL_FASTAS[0]}" ]; then
+        echo "Warning: more than one aa_seqs_OrthoMCL-*.fasta.gz in $RELEASE_DIR; not choosing" >&2
       else
-        echo "Warning: no orthomcl fasta at $ORTHOMCL_FASTA" >&2
+        echo "Warning: no aa_seqs_OrthoMCL-*.fasta.gz in $RELEASE_DIR" >&2
       fi
   done
 }
@@ -188,8 +193,9 @@ dnaseqHeader(){
   esac | removeAfterSpaceFromHeader
 }
 
-# orthomcl headers are "<protein ID> <group>", e.g. ">13J1.15:mRNA-p1 OG9r1_0161752". faidx
-# keys on the ID before the space, so the group can stay in the header, as it always has.
+# orthomcl headers are "<protein full_id> <group>", e.g. ">tbrl|13J1.15 OG9r1_0161752"
+# (release 9; the OrthoMCL site requests sequences by full_id). faidx keys on the ID
+# before the space, so the group can stay in the header, as it always has.
 orthomclHeader(){
   zcat "$@"
 }
