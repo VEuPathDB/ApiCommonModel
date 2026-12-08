@@ -224,6 +224,64 @@
       </sql>
     </sqlQuery>
 
+    <!-- Transcript Details: one row per transcript with its CDS coordinates (exons for
+         non-coding transcripts), as in the legacy JBrowse gene popup. Shown in the JBrowse
+         gene popup (embed-record ?tables=) and on the gene page. -->
+    <sqlQuery name="TranscriptDetails">
+      <column name="source_id"/>
+      <column name="project_id"/>
+      <column name="transcript_id"/>
+      <column name="transcript_type"/>
+      <column name="five_prime_utr"/>
+      <column name="segments"/>
+      <column name="coordinates"/>
+      <column name="three_prime_utr"/>
+      <sql>
+        <![CDATA[
+          SELECT s.source_id
+               , '@PROJECT_ID@' AS project_id
+               , s.transcript_id
+               , CASE WHEN (s.transcript_type LIKE 'pseudogen%' OR s.gene_type LIKE 'pseudogen%' OR s.so_term_name LIKE 'pseudogen%') THEN 'pseudogenic_transcript'
+                      ELSE s.transcript_type END AS transcript_type
+               , (SELECT string_agg(CASE WHEN u.is_reversed = 1 THEN 'complement(' || u.end_max || '..' || u.start_min || ')'
+                                         ELSE u.start_min || '..' || u.end_max END,
+                                    '<br/>'
+                                    ORDER BY CASE WHEN u.is_reversed = 1 THEN -1 * u.start_min ELSE u.start_min END)
+                  FROM apidb.UTRLocation u
+                  WHERE u.parent_id = s.na_feature_id AND u.direction = 5) AS five_prime_utr
+               , s.kind || ' (' || count(*) || ')' AS segments
+               , string_agg(CASE WHEN s.is_reversed = 1 THEN 'complement(' || s.end_max || '..' || s.start_min || ')'
+                                 ELSE s.start_min || '..' || s.end_max END,
+                            '<br/>'
+                            ORDER BY CASE WHEN s.is_reversed = 1 THEN -1 * s.start_min ELSE s.start_min END) AS coordinates
+               , (SELECT string_agg(CASE WHEN u.is_reversed = 1 THEN 'complement(' || u.end_max || '..' || u.start_min || ')'
+                                         ELSE u.start_min || '..' || u.end_max END,
+                                    '<br/>'
+                                    ORDER BY CASE WHEN u.is_reversed = 1 THEN -1 * u.start_min ELSE u.start_min END)
+                  FROM apidb.UTRLocation u
+                  WHERE u.parent_id = s.na_feature_id AND u.direction = 3) AS three_prime_utr
+          FROM (
+            -- coding transcripts: their CDS segments
+            SELECT ta.gene_source_id AS source_id, ta.source_id AS transcript_id, ta.na_feature_id, ta.transcript_type, ta.gene_type, ta.so_term_name,
+                   'CDS' AS kind, c.start_min, c.end_max, c.is_reversed
+            FROM webready.TranscriptAttributes_p ta
+            JOIN apidb.CdsLocation c ON c.parent_id = ta.na_feature_id
+            WHERE ta.org_abbrev IN (%%PARTITION_KEYS%%)
+            UNION ALL
+            -- non-coding transcripts: their exons
+            SELECT ta.gene_source_id, ta.source_id, ta.na_feature_id, ta.transcript_type, ta.gene_type, ta.so_term_name,
+                   'Exons', e.start_min, e.end_max, e.is_reversed
+            FROM webready.TranscriptAttributes_p ta
+            JOIN apidb.ExonLocation e ON e.parent_id = ta.na_feature_id
+            WHERE ta.org_abbrev IN (%%PARTITION_KEYS%%)
+              AND NOT EXISTS (SELECT 1 FROM apidb.CdsLocation c WHERE c.parent_id = ta.na_feature_id)
+          ) s
+          GROUP BY s.source_id, s.transcript_id, s.na_feature_id, s.transcript_type, s.gene_type, s.so_term_name, s.kind
+          ORDER BY s.source_id, s.transcript_id
+        ]]>
+      </sql>
+    </sqlQuery>
+
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
     <!-- Gene Model -->
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->

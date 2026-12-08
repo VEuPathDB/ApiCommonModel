@@ -275,6 +275,7 @@ public class AnnotatedGenome extends UnannotatedGenome {
     addWdkReference("GeneRecordClasses.GeneRecordClass", "table", "ProteinProperties");
     addWdkReference("GeneRecordClasses.GeneRecordClass", "table", "Sequences");
     addWdkReference("GeneRecordClasses.GeneRecordClass", "table", "GeneTranscripts");
+    addWdkReference("GeneRecordClasses.GeneRecordClass", "table", "TranscriptDetails");
     addWdkReference("GeneRecordClasses.GeneRecordClass", "table", "AlternateProducts");
     addWdkReference("GeneRecordClasses.GeneRecordClass", "table", "UserComments");
     addWdkReference("GeneRecordClasses.GeneRecordClass", "table", "PreferredProducts");
