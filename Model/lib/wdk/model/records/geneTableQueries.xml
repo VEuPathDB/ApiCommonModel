@@ -236,35 +236,34 @@
       <column name="coordinates"/>
       <sql>
         <![CDATA[
-          SELECT f.source_id
+          SELECT s.source_id
                , '@PROJECT_ID@' AS project_id
-               , f.transcript_id
-               , CASE WHEN (ta.transcript_type LIKE 'pseudogen%' OR ta.gene_type LIKE 'pseudogen%' OR ta.so_term_name LIKE 'pseudogen%') THEN 'pseudogenic_transcript'
-                      ELSE ta.transcript_type END AS transcript_type
-               , CASE WHEN f.has_cds THEN 'CDS' ELSE 'Exons' END || ' (' || count(*) || ')' AS segments
-               , string_agg(CASE WHEN f.is_reversed = 1 THEN 'complement(' || f.gm_end || '..' || f.gm_start || ')'
-                                 ELSE f.gm_start || '..' || f.gm_end END,
+               , s.transcript_id
+               , CASE WHEN (s.transcript_type LIKE 'pseudogen%' OR s.gene_type LIKE 'pseudogen%' OR s.so_term_name LIKE 'pseudogen%') THEN 'pseudogenic_transcript'
+                      ELSE s.transcript_type END AS transcript_type
+               , s.kind || ' (' || count(*) || ')' AS segments
+               , string_agg(CASE WHEN s.is_reversed = 1 THEN 'complement(' || s.end_max || '..' || s.start_min || ')'
+                                 ELSE s.start_min || '..' || s.end_max END,
                             '<br/>'
-                            ORDER BY CASE WHEN f.is_reversed = 1 THEN -1 * f.gm_start ELSE f.gm_start END) AS coordinates
+                            ORDER BY CASE WHEN s.is_reversed = 1 THEN -1 * s.start_min ELSE s.start_min END) AS coordinates
           FROM (
-            SELECT gm.source_id
-                 , trim(tx.transcript_id) AS transcript_id
-                 , lower(gm.type) AS type
-                 , gm.gm_start
-                 , gm.gm_end
-                 , gm.is_reversed
-                 -- coding transcripts list their CDS; non-coding transcripts list their exons
-                 , bool_or(lower(gm.type) = 'cds') OVER (PARTITION BY gm.source_id, trim(tx.transcript_id)) AS has_cds
-            FROM webready.GeneModelDump_p gm
-               , unnest(string_to_array(gm.transcript_ids, ',')) AS tx(transcript_id)
-            WHERE gm.org_abbrev IN (%%PARTITION_KEYS%%)
-              AND lower(gm.type) IN ('cds', 'exon')
-          ) f
-          LEFT JOIN webready.TranscriptAttributes_p ta ON ta.source_id = f.transcript_id
-                                                     AND ta.org_abbrev IN (%%PARTITION_KEYS%%)
-          WHERE f.type = CASE WHEN f.has_cds THEN 'cds' ELSE 'exon' END
-          GROUP BY f.source_id, f.transcript_id, ta.transcript_type, ta.gene_type, ta.so_term_name, f.has_cds
-          ORDER BY f.source_id, f.transcript_id
+            -- coding transcripts: their CDS segments
+            SELECT ta.gene_source_id AS source_id, ta.source_id AS transcript_id, ta.transcript_type, ta.gene_type, ta.so_term_name,
+                   'CDS' AS kind, c.start_min, c.end_max, c.is_reversed
+            FROM webready.TranscriptAttributes_p ta
+            JOIN apidb.CdsLocation c ON c.parent_id = ta.na_feature_id
+            WHERE ta.org_abbrev IN (%%PARTITION_KEYS%%)
+            UNION ALL
+            -- non-coding transcripts: their exons
+            SELECT ta.gene_source_id, ta.source_id, ta.transcript_type, ta.gene_type, ta.so_term_name,
+                   'Exons', e.start_min, e.end_max, e.is_reversed
+            FROM webready.TranscriptAttributes_p ta
+            JOIN apidb.ExonLocation e ON e.parent_id = ta.na_feature_id
+            WHERE ta.org_abbrev IN (%%PARTITION_KEYS%%)
+              AND NOT EXISTS (SELECT 1 FROM apidb.CdsLocation c WHERE c.parent_id = ta.na_feature_id)
+          ) s
+          GROUP BY s.source_id, s.transcript_id, s.transcript_type, s.gene_type, s.so_term_name, s.kind
+          ORDER BY s.source_id, s.transcript_id
         ]]>
       </sql>
     </sqlQuery>
