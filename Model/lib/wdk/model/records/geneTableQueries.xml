@@ -557,11 +557,17 @@
                 sres.taxonname tn,
                 apidbtuning.TaxonSpecies ts,
                 sres.taxonname sn,
+                -- reference-strain orthologs' data, plus the gene's own data (non-reference strains)
                 (select distinct rso.ref_source_id as profile_graph_id, p.dataset_name, rso.source_id
                  from webready.RefSynOrthologousGenes_p rso
                     , apidbtuning.Profile p
                  where p.source_id = rso.ref_source_id
 		 and rso.org_abbrev in (%%PARTITION_KEYS%%)
+                 union
+                 select p.source_id::text as profile_graph_id, p.dataset_name, p.source_id::text  -- text casts let the gene filter reach into the union
+                 from apidbtuning.Profile p, webready.GeneAttributes_p oga
+                 where p.source_id = oga.source_id
+                 and oga.org_abbrev in (%%PARTITION_KEYS%%)
 		) psgene,
                 (  SELECT '' as dataset, '' as module,
                      '' as x_axis, '' y_axis,  '' as is_graph_custom,
@@ -587,7 +593,8 @@
                 dds.category,dp.short_attribution,paralog_number
             ) g
           WHERE g.dataset = dpr.name
-          ORDER BY g.order_num
+          -- the gene's own datasets before its reference-strain ortholog's
+          ORDER BY CASE WHEN SPLIT_PART(g.graph_ids, ',', 1) = g.source_id THEN 0 ELSE 1 END, g.order_num
         ]]>
       </sql>
     </sqlQuery>
@@ -4492,11 +4499,17 @@ from (
             FROM apidbTuning.ExpressionGraphsData d,
 	         apidbTuning.DatasetDatasource dd,
 		 webready.GeneAttributes_p ga,
+                 -- same mapping as ExpressionGraphs
                  (select distinct rso.ref_source_id as profile_graph_id, p.dataset_name, rso.source_id
                    from webready.RefSynOrthologousGenes_p rso
                      , apidbtuning.Profile p
                    where p.source_id = rso.ref_source_id
                    and rso.org_abbrev in (%%PARTITION_KEYS%%)
+                   union
+                   select p.source_id::text as profile_graph_id, p.dataset_name, p.source_id::text  -- text casts let the gene filter reach into the union
+                   from apidbtuning.Profile p, webready.GeneAttributes_p oga
+                   where p.source_id = oga.source_id
+                   and oga.org_abbrev in (%%PARTITION_KEYS%%)
 		 ) ggp
           -- customisation for Hehl datasets
           WHERE ((dd.dataset_presenter_id = 'DS_173528b522' AND d.dataset_id IN ('DS_173528b522', 'DS_e7467c0306'))
