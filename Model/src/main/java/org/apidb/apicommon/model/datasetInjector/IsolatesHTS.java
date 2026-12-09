@@ -19,13 +19,8 @@ import org.apidb.apicommon.datasetPresenter.DatasetInjector;
  * "Structural variation" for CNVs), so that key cannot match and getSampleList() throws.
  * Removing the per-sample path removes the only caller.
  *
- * hasCNVData deliberately survives as declared-but-unused. Presenters still supply it (118
- * say true, 77 say false) but the pipeline now emits _normalisedCoverage.bw regardless, so
- * the flag no longer describes the data. It stays declared here because presenters pass it
- * and getPropertiesDeclaration is what validates presenter props; it is no longer emitted
- * into the conf, and nothing reads it - including addModelReferences(), which used to gate
- * the copy-number searches on it and now registers them unconditionally for the same
- * reason: the coverage data is there whatever the flag says.
+ * hasCNVData is not emitted into the conf; addModelReferences() uses it to gate the
+ * copy-number searches.
  *
  * addModelReferences() registers the VARIANT record's searches and tables. It previously
  * registered SnpQuestions / SnpRecordClasses equivalents, which the Variant record
@@ -139,12 +134,11 @@ public class IsolatesHTS extends DatasetInjector {
       addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByVariantCharacteristics");
 
       // ---- Copy number ---------------------------------------------------------------
-      // Unconditional. These were gated on hasCNVData, which no longer describes the data:
-      // the pipeline emits coverage for every dnaseq dataset regardless of what the
-      // presenter declares, so the gate only hid working searches on the 77 that say false.
-      addWdkReference("SequenceRecordClasses.SequenceRecordClass", "question", "GenomicSequenceQuestions.SequencesByPloidy");
-      addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByCopyNumber");
-      addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByCopyNumberComparison");
+      if(getPropValueAsBoolean("hasCNVData")) {
+        addWdkReference("SequenceRecordClasses.SequenceRecordClass", "question", "GenomicSequenceQuestions.SequencesByPloidy");
+        addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByCopyNumber");
+        addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByCopyNumberComparison");
+      }
 
       // ---- Sample record -------------------------------------------------------------
       addWdkReference("SampleRecordClasses.SampleRecordClass", "table", "Datasets");
