@@ -1706,7 +1706,6 @@
     <sqlQuery name="GenesByOrthologs" doNotTest="true">
       <paramRef ref="geneParams.gene_result"/>
       <paramRef ref="organismParams.organism" />
-      <paramRef ref="geneParams.isSyntenic" />
       <column name="source_id"/>
       <column name="gene_source_id"/>
       <column name="matched_result"/>
@@ -1716,54 +1715,65 @@
 
       <sql >
         <![CDATA[
-          WITH inputs AS (
-            SELECT gene_source_id, max(wdk_weight) AS wdk_weight
-            FROM $$gene_result$$
-            GROUP BY gene_source_id
-          ),
-          syn_pairs AS (
-	    SELECT DISTINCT ga.source_id, sg.syn_na_feature_id, 1 AS is_syntenic
-	    FROM webready.syntenicgene_p sg, webready.GeneAttributes_p ga
-            WHERE sg.na_sequence_id = ga.na_sequence_id
-	      AND ga.org_abbrev IN (%%PARTITION_KEYS%%)
-	      AND sg.syn_organism_abbrev IN ($$organism$$)
-	      AND sg.end_max >= ga.start_min
-	      AND sg.start_min <= ga.end_max
-          ), all_pairs AS (
-	    SELECT gog.gene_id as source_id
-	    	 , gog.project_id
-		 , ota.gene_source_id AS ortho_gene_source_id
-		 , ota.source_id AS ortho_source_id
-		 , ota.gene_na_feature_id AS ortho_na_feature_id
-		 , ota.project_id AS ortho_project_id
-		 , ota.transcript_product AS ortho_product
-		 , ota.org_abbrev AS ortho_org_abbrev
-	     FROM webready.GeneOrthologGroup gog
-	     JOIN webready.TranscriptOrthologGroup tog ON gog.group_id = tog.group_id
-	     JOIN webready.TranscriptAttributes_p ota ON tog.source_id = ota.source_id
-	     JOIN apidb.Organism o ON ota.taxon_id = o.taxon_id
-	     WHERE ota.org_abbrev IN ($$organism$$)
-	      AND gog.org_abbrev IN (%%PARTITION_KEYS%%)
-	 ), OrthologousTranscripts as (
-            SELECT distinct all_pairs.*
-                 , COALESCE(syn_pairs.is_syntenic, 0) AS is_syntenic
-            FROM all_pairs
-            LEFT JOIN syn_pairs
-    		  ON all_pairs.source_id = syn_pairs.source_id
-                  AND all_pairs.ortho_na_feature_id = syn_pairs.syn_na_feature_id
-	  )
-          select otx.ortho_gene_source_id as gene_source_id,
-                 otx.ortho_source_id as source_id,
-                 'Y' AS matched_result,
-                 max(otx.ortho_project_id) as project_id,
-                 substr(string_agg(otx.source_id, ','  ORDER BY otx.source_id) , 1, 4000) AS orthologs,
-                 max(inputs.wdk_weight) AS wdk_weight
-          from inputs, OrthologousTranscripts otx
-          where inputs.gene_source_id = otx.source_id
-             and (otx.is_syntenic = 1 OR $$isSyntenic$$ = 'no')
-             and otx.ortho_org_abbrev IN ($$organism$$)
-          group by otx.ortho_source_id, otx.ortho_gene_source_id
+WITH inputs AS (
+    SELECT gene_source_id, MAX(wdk_weight) AS wdk_weight
+    FROM $$gene_result$$
+    GROUP BY gene_source_id
+)
+SELECT
+    ota.gene_source_id                                                          AS gene_source_id,
+    ota.source_id                                                               AS source_id,
+    'Y'                                                                         AS matched_result,
+    MAX(ota.project_id)                                                         AS project_id,
+    SUBSTR(STRING_AGG(DISTINCT gog.gene_id, ',' ORDER BY gog.gene_id), 1, 4000) AS orthologs,
+    MAX(i.wdk_weight)                                                           AS wdk_weight
+FROM inputs i
+    JOIN webready.GeneOrthologGroup gog ON gog.gene_id = i.gene_source_id
+    JOIN webready.TranscriptOrthologGroup tog ON tog.group_id = gog.group_id
+    JOIN webready.TranscriptAttributes_p ota ON ota.source_id = tog.source_id
+WHERE ota.org_abbrev IN ($$organism$$)
+GROUP BY ota.source_id, ota.gene_source_id
+        ]]>
+      </sql>
 
+    </sqlQuery>
+
+    <sqlQuery name="GenesBySyntenicOrthologs" doNotTest="true">
+      <paramRef ref="geneParams.gene_result"/>
+      <paramRef ref="organismParams.organism" />
+      <column name="source_id"/>
+      <column name="gene_source_id"/>
+      <column name="matched_result"/>
+      <column name="project_id"/>
+      <column name="wdk_weight"/>
+      <column name="orthologs"/>
+
+      <sql >
+        <![CDATA[
+WITH inputs AS (
+    SELECT gene_source_id, MAX(wdk_weight) AS wdk_weight
+    FROM $$gene_result$$
+    GROUP BY gene_source_id
+)
+SELECT
+    ota.gene_source_id                                                          AS gene_source_id,
+    ota.source_id                                                               AS source_id,
+    'Y'                                                                         AS matched_result,
+    MAX(ota.project_id)                                                         AS project_id,
+    SUBSTR(STRING_AGG(DISTINCT gog.gene_id, ',' ORDER BY gog.gene_id), 1, 4000) AS orthologs,
+    MAX(i.wdk_weight)                                                           AS wdk_weight
+FROM inputs i
+    JOIN webready.GeneOrthologGroup gog ON gog.gene_id = i.gene_source_id
+    JOIN webready.GeneAttributes_p ga ON ga.source_id = gog.gene_id AND ga.org_abbrev = gog.org_abbrev
+    JOIN webready.SyntenicGene_p sg
+         ON sg.na_sequence_id = ga.na_sequence_id AND sg.end_max >= ga.start_min AND sg.start_min <= ga.end_max
+    JOIN webready.TranscriptOrthologGroup tog ON tog.group_id = gog.group_id
+    JOIN webready.TranscriptAttributes_p ota
+         ON ota.source_id = tog.source_id AND ota.gene_na_feature_id = sg.syn_na_feature_id
+WHERE ga.org_abbrev IN (%%PARTITION_KEYS%%)
+    AND sg.syn_organism_abbrev IN ($$organism$$)
+    AND ota.org_abbrev IN ($$organism$$)
+    GROUP BY ota.source_id, ota.gene_source_id
         ]]>
       </sql>
 
