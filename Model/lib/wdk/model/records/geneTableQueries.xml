@@ -821,10 +821,48 @@
 
 
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
-    <!-- UserDataset Graphs -->
+    <!-- UserDataset Graphs and Tables -->
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
 
-    <sqlQuery name="UserDatasetsTranscriptomicsGraphsDataTable" isCacheable="false" >
+      <sqlQuery name="UserDatasetsPhenotypeGraphsDataTable" isCacheable="false" >
+            <paramRef ref="InternalParams.user_id"/>
+            <column name="source_id"/>
+            <column name="project_id"/>
+            <column name="dataset_id"/>
+            <column name="dataset_name"/>
+            <column name="dataset_summary"/>
+            <column name="dataset_is_public"/>
+            <column name="dataset_creation_date"/>
+            <column name="variable_display_name"/> 
+            <column name="value"/>
+	    <sql>
+              <![CDATA[
+SELECT ga.source_id, ga.project_id, ud.dataset_id, ud.dataset_name,
+       ud.display_name as variable_display_name, ud.dataset_summary, ud.dataset_is_public, ud.dataset_creation_date,
+       coalesce(ud.string_value, coalesce(round(ud.number_value::numeric, 4)::text, ud.date_value::text)) AS value
+FROM webready.GeneAttributes_p ga,
+(select entity_instance_id, stable_id, display_name, data_type, string_value, number_value, date_value,
+        aud.user_dataset_id as dataset_id, aud.name as dataset_name, aud.summary as dataset_summary,
+        aud.is_public as dataset_is_public, aud.creation_date as dataset_creation_date
+     from @VDI_DATASETS_SCHEMA@.ud_attributevalue av,
+          @VDI_DATASETS_SCHEMA@.ud_attributegraph ag,
+          @VDI_CONTROL_SCHEMA@.availableUserDatasets aud
+     WHERE aud.user_id = $$user_id$$
+      and av.user_dataset_id = aud.user_dataset_id
+      and ag.user_dataset_id = aud.user_dataset_id
+      and ag.hidden is null
+      --and display_type = 'default'
+      and av.attribute_stable_id = ag.stable_id
+      and ag.stable_id != 'VEUPATHDB_GENE_ID' --we dont need the geneid in gene page
+    ) ud
+WHERE lower(ga.source_id) = lower(ud.entity_instance_id)
+  AND ga.org_abbrev IN (%%PARTITION_KEYS%%)
+ORDER BY dataset_name, ud.display_name
+        ]]>
+       </sql>
+      </sqlQuery>
+
+      <sqlQuery name="UserDatasetsTranscriptomicsGraphsDataTable" isCacheable="false" >
       <paramRef ref="InternalParams.user_id"/>
       <column name="source_id"/>
       <column name="project_id"/>
@@ -934,6 +972,7 @@
       </sql>
     </sqlQuery>
 
+    <!--
     <sqlQuery name="UserDatasetsEdaPhenotype">
             <paramRef ref="InternalParams.user_id"/>
 	    <column name="source_id" />
@@ -944,8 +983,6 @@
 	    <column name="is_public" />
             <column name="creation_date"/>
 	    <sql>
-
-
                    select  ga.source_id
                            ,ga.project_id
                            ,aud.user_dataset_id as dataset_id,aud.name,aud.summary,aud.is_public, aud.creation_date
@@ -959,7 +996,7 @@
 
        </sql>
      </sqlQuery>
-
+     -->
 
 
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
@@ -4233,6 +4270,7 @@ from (
     <!--                                                                                                                  -->
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
     <sqlQuery name="MetaTable" isCacheable="false" >
+      <paramRef ref="InternalParams.user_id"/>
       <column name="source_id"/>
       <column name="project_id"/>
       <column name="target_name"/>
@@ -4241,6 +4279,7 @@ from (
 
       <sql>
         <![CDATA[
+             select * from (		 
                  with modelrefs as 		  
                              (
                                SELECT DISTINCT dmr.target_name, dmr.target_type , dd.taxon_id
@@ -4259,7 +4298,27 @@ from (
                     , apidbtuning.GeneAttributes ga
                  WHERE (modelrefs.taxon_id = ga.taxon_id OR modelrefs.taxon_id is null )
                   AND (ga.project_id = '@PROJECT_ID@' or 'UniDB' = '@PROJECT_ID@')
-                 ORDER BY ga.source_id, target_name
+
+		 UNION
+
+		  --have to force in the user dataset phenotype data.  only show the table if this gene is in a pheno dataset
+                  SELECT ga.source_id, ga.project_id, 'UserDatasetsPhenotypeGraphsDataTable', 'table', ga.organism as organisms
+                  FROM webready.GeneAttributes_p ga, (
+                     select distinct string_value as source_id
+                     from @VDI_DATASETS_SCHEMA@.ud_attributevalue av,
+                          @VDI_DATASETS_SCHEMA@.ud_attributegraph ag,
+                          @VDI_CONTROL_SCHEMA@.availableUserDatasets aud
+                     where aud.user_id = $$user_id$$
+                     and av.user_dataset_id = aud.user_dataset_id
+                     and ag.user_dataset_id = aud.user_dataset_id
+                     and av.attribute_stable_id = ag.stable_id
+                     and ag.stable_id = 'VEUPATHDB_GENE_ID' 
+                  ) gd
+                  WHERE lower(ga.source_id) = lower(gd.source_id)
+                  AND ga.org_abbrev IN (%%PARTITION_KEYS%%)
+                  AND (ga.project_id = '@PROJECT_ID@' or 'UniDB' = '@PROJECT_ID@')
+               )
+	       ORDER BY source_id, target_name
        ]]>
       </sql>
     </sqlQuery>
