@@ -6,8 +6,7 @@ import org.apidb.apicommon.datasetPresenter.DatasetInjector;
 
 public class Sequences extends DatasetInjector {
 
-  private static final String DEFAULT_TEMPLATE = "jbrowseAlignedTranscripts";
-  private static final String SEGMENTS_TEMPLATE = "jbrowseAlignedTranscriptsSegments";
+  private static final String TRACK_TEMPLATE = "jbrowseAlignedTranscripts";
 
   @Override
   public void injectTemplates() {
@@ -36,11 +35,7 @@ public class Sequences extends DatasetInjector {
       // A JBrowse config key cannot contain a dot; the urlTemplate keeps the real name.
       setPropValue("trackLabel", getDatasetName().replace('.', '_'));
 
-      // Optional presenter prop jbrowseGlyph: "Segments" renders flat blocks labelled by
-      // transcriptid. It stays out of getPropertiesDeclaration, which makes a prop required.
-      injectTemplate("Segments".equals(getPropValue("jbrowseGlyph"))
-                     ? SEGMENTS_TEMPLATE
-                     : DEFAULT_TEMPLATE);
+      injectTemplate(TRACK_TEMPLATE);
   }
 
   @Override
