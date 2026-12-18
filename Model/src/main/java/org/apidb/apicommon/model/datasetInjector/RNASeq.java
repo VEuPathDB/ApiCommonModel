@@ -32,6 +32,12 @@ public class RNASeq extends  DatasetInjector {
         this.antisenseSamplesParamQueryTemplate = antisenseSamplesParamQueryTemplate;
     }
 
+    private String senseAntisenseQuestionTemplate = "rnaSeqSenseAntisenseQuestion";
+
+    protected void setSenseAntisenseQuestionTemplate(String senseAntisenseQuestionTemplate) {
+        this.senseAntisenseQuestionTemplate = senseAntisenseQuestionTemplate;
+    }
+
     protected void setProfileSamplesHelp() {
         String profileSamplesHelp = "Transcript levels of fragments per kilobase of exon model per million mapped reads (FPKM)";
 
@@ -49,6 +55,13 @@ public class RNASeq extends  DatasetInjector {
 
   @Override
   public void injectTemplates() {
+      // Every RNASeq-category dataset shares this IRI, but it reaches us via the dataset
+      // properties files, so a presenter whose dataset entry is missing or renamed arrives
+      // without it.  categories.dst substitutes it into an IRI and an absent property is not
+      // caught by template validation, so the unsubstituted macro yields unparseable OWL.
+      // Set it here so the whole RNASeq hierarchy is covered.
+      setPropValue("datasetClassCategoryIri", "http://purl.obolibrary.org/obo/OBI_0001271");
+
       setShortAttribution();
       setProfileSamplesHelp();
 
@@ -233,12 +246,12 @@ public class RNASeq extends  DatasetInjector {
 	      injectTemplate("rnaSeqFoldChangeQuestion");
               //              injectTemplate("rnaSeqFoldChangeCategories");
 	      setPropValue("searchCategory", "searchCategory-transcriptomics-fold-change");
-	      setPropValue("questionName", "GeneQuestions.GenesByRNASeq" + getDatasetName());
+	      setPropValue("questionName", "GeneQuestions.GenesByRNASeq" + getDatasetName().replace('.', '_'));
 	      injectTemplate("internalGeneSearchCategory");
 	      if(getPropValueAsBoolean("isStrandSpecific")) {
 		  injectTemplate("strandSpecificGraph");
 		  injectTemplate(this.antisenseSamplesParamQueryTemplate);
-		  injectTemplate("rnaSeqSenseAntisenseQuestion");
+		  injectTemplate(this.senseAntisenseQuestionTemplate);
 		  //              injectTemplate("rnaSeqSenseAntisenseCategories");
 		  setPropValue("searchCategory", "searchCategory-transcriptomics-sense-antisense");
 		  setPropValue("questionName", "GeneQuestions.GenesByRNASeq" + getDatasetName() + "SenseAntisense");
@@ -249,13 +262,13 @@ public class RNASeq extends  DatasetInjector {
 	  injectTemplate("rnaSeqPercentileQuestion");
           //injectTemplate("rnaSeqPercentileCategories");
 	  setPropValue("searchCategory", "searchCategory-transcriptomics-percentile");
-	  setPropValue("questionName", "GeneQuestions.GenesByRNASeq" + getDatasetName() + "Percentile");
+	  setPropValue("questionName", "GeneQuestions.GenesByRNASeq" + getDatasetName().replace('.', '_') + "Percentile");
 	  injectTemplate("internalGeneSearchCategory");
 
 	  if(getPropValueAsBoolean("isDESeq")) {
 	      injectTemplate("rnaSeqDESeqQuestion");
 	      setPropValue("searchCategory", "searchCategory-transcriptomics-differential-expression");
-	      setPropValue("questionName", "GeneQuestions.GenesByRNASeq" + getDatasetName() + "DESeq");
+	      setPropValue("questionName", "GeneQuestions.GenesByRNASeq" + getDatasetName().replace('.', '_') + "DESeq");
 	      injectTemplate("internalGeneSearchCategory");
 	  }
 	  if(getPropValueAsBoolean("isDEGseq")) {
@@ -370,26 +383,26 @@ public class RNASeq extends  DatasetInjector {
 	  addWdkReference("GeneRecordClasses.GeneRecordClass", "table", "TranscriptionSummary");
           if(getPropValueAsBoolean("hasMultipleSamples")) {
               addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question",
-                              "GeneQuestions.GenesByRNASeq" + getDatasetName());
+                              "GeneQuestions.GenesByRNASeq" + getDatasetName().replace('.', '_'));
 
 	      if(getPropValueAsBoolean("isStrandSpecific")) {
 		  addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question",
-				  "GeneQuestions.GenesByRNASeq" + getDatasetName() + "SenseAntisense");
+				  "GeneQuestions.GenesByRNASeq" + getDatasetName().replace('.', '_') + "SenseAntisense");
 	      }
           }
 
 	  if(getPropValueAsBoolean("includeProfileSimilarity")) {
-	      addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByRNASeq" +getDatasetName() +"ProfileSimilarity");
+	      addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByRNASeq" + getDatasetName().replace('.', '_') + "ProfileSimilarity");
 	  }
 	  if (getPropValueAsBoolean("isDESeq")) {
-	      addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByRNASeq" +getDatasetName() +"DESeq");
+	      addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByRNASeq" + getDatasetName().replace('.', '_') + "DESeq");
 	  }
 	  if (getPropValueAsBoolean("isDEGseq")) {
-	      addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByRNASeq" +getDatasetName() +"DEGseq");
+	      addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByRNASeq" + getDatasetName().replace('.', '_') + "DEGseq");
 	  }
 
           addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question",
-                          "GeneQuestions.GenesByRNASeq" + getDatasetName() + "Percentile");
+                          "GeneQuestions.GenesByRNASeq" + getDatasetName().replace('.', '_') + "Percentile");
 
           if (getPropValueAsBoolean("showIntronJunctions") && getPropValueAsBoolean("includeInUnifiedJunctions")){
 	      addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByIntronJunctions");

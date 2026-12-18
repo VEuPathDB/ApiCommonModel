@@ -1,114 +1,149 @@
 package org.apidb.apicommon.model.datasetInjector;
 
 import org.apidb.apicommon.datasetPresenter.DatasetInjector;
-import java.util.List;
 
+/**
+ * DNASeq dataset injector.
+ *
+ * Injects the per-DATASET jbrowse properties only. The per-SAMPLE properties this used to
+ * inject are gone on purpose: which samples an experiment has, and which measures each of
+ * those samples has, are now read from the webservices tree at request time by
+ * ApiCommonModel::Model::JbrowseDnaSeqTracks. So this class supplies what only a presenter
+ * can know (display name, summary, attribution, category) and the filesystem supplies what
+ * only the pipeline can know (samples and their files). One fact, one owner.
+ *
+ * That split is also what fixes the breakage it replaced. The old per-sample loop called
+ * getSampleList(), which keys samples on organismAbbrev + datasetClassCategory +
+ * experimentName by scanning sibling dataset props. The merged dnaseqExperiment class
+ * carries an empty category while its samples span two ("Genetic variation" for SNPs,
+ * "Structural variation" for CNVs), so that key cannot match and getSampleList() throws.
+ * Removing the per-sample path removes the only caller.
+ *
+ * hasCNVData is not emitted into the conf; addModelReferences() uses it to gate the
+ * copy-number searches.
+ *
+ * addModelReferences() registers the VARIANT record's searches and tables. It previously
+ * registered SnpQuestions / SnpRecordClasses equivalents, which the Variant record
+ * supersedes and whose XML is commented out of apiCommonModel.xml; that block was disabled
+ * wholesale during dnaseq-merge-experiments and left the 195 dnaseq presenters registering
+ * nothing at all. That is not cosmetic: GeneTables.MetaTable joins ApidbTuning.DatasetModelRef
+ * to decide, per organism, which gene-record tables and attributes are in scope, so with no
+ * rows the whole Genetic Variation section is out of scope for every dnaseq organism.
+ *
+ * SpanQuestions.VariantsBySpanLogic is deliberately absent - it is reached through the
+ * span-logic machinery rather than from a dataset, so a dataset association would only add
+ * a link nobody follows.
+ */
 public class IsolatesHTS extends DatasetInjector {
 
   @Override
   public void injectTemplates() {
-      String datasetName = getDatasetName();
       setOrganismAbbrevFromDatasetName();
 
-      String experimentName = getPropValue("name");
-      setPropValue("experimentName", experimentName);
-
-      //      injectTemplate("jbrowseDNASeq");
-
-      // : is a reserved character in gbrowse 
-      String datasetDisplayName = getPropValue("datasetDisplayName");
-      setPropValue("datasetDisplayName", datasetDisplayName.replace("-", ""));
-
-      // use getSampleList method, refer to - https://redmine.apidb.org/issues/16510
-      String organismAbbrev = getPropValue("organismAbbrev");
-      String sampleNameSuffix = "_HTS_SNPSample_RSRC";
-      List<String> sampleNames = getSampleList();
-
-      String organismAbbrevDisplay = getPropValue("organismAbbrevDisplay");
-      setPropValue("organismAbbrevDisplay", organismAbbrevDisplay.replace(":", ""));
-
-      for (int i=0; i<sampleNames.size(); i++){
-          setPropValue("sampleName", sampleNames.get(i));
-
-          String gbrowseDBName = organismAbbrev + "_" + experimentName + "_" + sampleNames.get(i) + sampleNameSuffix;
-          setPropValue("gbrowseDBName", gbrowseDBName);
-
-          injectTemplate("htsSnpSampleDatabase");
-          injectTemplate("htsSnpSampleCoverageXYTrack");
-
-          //          setPropValue("gbrowseTrackName", gbrowseDBName);
-          //          injectTemplate("gbrowseTrackCategory");
-
-          injectTemplate("htsSnpSampleCoverageDensityTracks");
-          injectTemplate("htsSnpSampleAlignmentTrack");
-	  
-          injectTemplate("jbrowseDnaSeqSampleBuildProps");
-
-      }
+      // collapse the presenter's wrapped CDATA summary onto one line; it becomes a
+      // single key=value line in datasetAndPresenterProps.conf, which is parsed linewise
       setPropValue("summary", getPropValue("summary").replaceAll("\n", " "));
       setPropValue("summary", getPropValue("summary").replaceAll(" +", " "));
-      //String shortAttribution = getPropValue("shortAttribution");
+
       injectTemplate("jbrowseDnaSeqBuildProps");
-
-      if(getPropValueAsBoolean("hasCNVData")) {
-
-          setPropValue("datasetName", datasetName.replaceFirst("_HTS_SNP_", "_copyNumberVariations_"));
-          
-          for (int i=0; i<sampleNames.size(); i++) {
-              setPropValue("sampleName", sampleNames.get(i));
-              injectTemplate("copyNumberVariationsDatabase");
-              injectTemplate("copyNumberVariationsTrack");
-
-              //              setPropValue("gbrowseTrackName", getPropValue("datasetName") + getPropValue("sampleName"));
-              //              injectTemplate("gbrowseTrackCategory");
-          }       
-      }
-
-	//System.err.println("short attribution" + getPropValue("shortAttribution"));
   }
 
   @Override
   public void addModelReferences() {
-      // NGS SNPs
-      addWdkReference("SnpRecordClasses.SnpRecordClass", "question", "SnpQuestions.NgsSnpBySourceId");
-      addWdkReference("SnpRecordClasses.SnpRecordClass", "question", "SnpQuestions.NgsSnpsByIsolateGroup");
-      addWdkReference("SnpRecordClasses.SnpRecordClass", "question", "SnpQuestions.NgsSnpsByLocation");
-      addWdkReference("SnpRecordClasses.SnpRecordClass", "question", "SnpQuestions.NgsSnpsByGeneIds");
-      addWdkReference("SnpRecordClasses.SnpRecordClass", "question", "SnpQuestions.NgsSnpsByTwoIsolateGroups");
 
+      // ---- Short Variant record ------------------------------------------------------
+      // The five user-facing searches. VariantQuestions.VariantAlignmentForm is omitted:
+      // its own description calls it internal - it exists to host the strain filter on the
+      // record page, and is not something a dataset should advertise.
+      addWdkReference("VariantRecordClasses.VariantRecordClass", "question", "VariantQuestions.VariantBySourceId");
+      addWdkReference("VariantRecordClasses.VariantRecordClass", "question", "VariantQuestions.VariantsByIsolateGroup");
+      addWdkReference("VariantRecordClasses.VariantRecordClass", "question", "VariantQuestions.VariantsByLocation");
+      addWdkReference("VariantRecordClasses.VariantRecordClass", "question", "VariantQuestions.VariantsByGeneIds");
+      addWdkReference("VariantRecordClasses.VariantRecordClass", "question", "VariantQuestions.VariantsByTwoIsolateGroups");
 
-      addWdkReference("SnpRecordClasses.SnpRecordClass", "attribute", "snp_overview");
-      addWdkReference("SnpRecordClasses.SnpRecordClass", "attribute", "gene_context");
-      addWdkReference("SnpRecordClasses.SnpRecordClass", "table", "Strains");
-      addWdkReference("SnpRecordClasses.SnpRecordClass", "table", "Providers_other_SNPs");
-      addWdkReference("SnpRecordClasses.SnpRecordClass", "table", "HTSStrains");
-      addWdkReference("SnpRecordClasses.SnpRecordClass", "table", "AlleleCount");
-      addWdkReference("SnpRecordClasses.SnpRecordClass", "table", "CountrySummary");
-      addWdkReference("SnpRecordClasses.SnpRecordClass", "table", "StrainsSamples");
+      addWdkReference("VariantRecordClasses.VariantRecordClass", "attribute", "record_overview");
 
+      // The retired SNP record's Strains / HTSStrains / AlleleCount / CountrySummary /
+      // StrainsSamples collapse into these four.
+      addWdkReference("VariantRecordClasses.VariantRecordClass", "table", "TranscriptProducts");
+      addWdkReference("VariantRecordClasses.VariantRecordClass", "table", "PredictedEffects");
+      addWdkReference("VariantRecordClasses.VariantRecordClass", "table", "VariantStrains");
+      addWdkReference("VariantRecordClasses.VariantRecordClass", "table", "VariantCountrySummary");
+
+      // ---- Gene page: Genetic Variation section --------------------------------------
+      // Exactly the columnAttributes of the GeneAttributes.VariationSummary block in
+      // geneRecord.xml, in its order. These are what MetaTable scopes per organism, so an
+      // attribute left out here is one the gene page will not show for any dnaseq organism.
+      // The six hts_* attributes the old block named are gone with the SNP record.
+
+      // basis - first, because nothing below is readable without it
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variation_strains_sampled");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variation_effective_ploidy");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variation_call_rate");
+
+      // counts
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "total_variants");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variants_per_kb");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variant_snvs");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variant_indels");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variant_mixed");
+
+      // predicted consequence
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variants_impact_high");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variants_impact_moderate");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variants_impact_low");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variants_impact_modifier");
+
+      // effect classes
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variants_missense");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variants_synonymous");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variants_nonsense");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variants_frameshift");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variants_splice_disruptive");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variants_inframe_indel");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variants_utr");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variants_intron");
+
+      // loss of function
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variants_lof");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variants_lof_common");
+
+      // selection
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "pi_per_site");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "pi_n_pi_s");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "pi_syn_sites_used");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variants_common");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variants_missense_common");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "variants_singleton");
+
+      // second caller, and continuity with the retired ratio attribute
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "pi_n_pi_s_product_call");
+      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "nonsyn_syn_count_ratio");
+
+      // Genome-browser link and the isolate alignment table both survive the SNP retirement
+      // unchanged, so they keep their references.
       addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "SnpsGbrowseUrl");
-      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "total_hts_snps");
-      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "hts_nonsynonymous_snps");
-      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "hts_synonymous_snps");
-      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "hts_noncoding_snps");
-      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "hts_stop_codon_snps");
-      addWdkReference("GeneRecordClasses.GeneRecordClass", "attribute", "hts_nonsyn_syn_ratio");
-
-      addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByNgsSnps");
-      //addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByTajimasDHtsSnps");
-
       addWdkReference("GeneRecordClasses.GeneRecordClass", "table", "SNPsAlignment");
 
+      // ---- Gene searches over variation ----------------------------------------------
+      // Two, and they are not interchangeable: GenesByNgsSnps recomputes from the raw
+      // alignments for a sample group the user picks, GenesByVariantCharacteristics reads
+      // precomputed per-organism statistics. Each search's description points at the other,
+      // which only works if a dataset offers both.
+      addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByNgsSnps");
+      addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByVariantCharacteristics");
+
+      // ---- Copy number ---------------------------------------------------------------
       if(getPropValueAsBoolean("hasCNVData")) {
-      addWdkReference("SequenceRecordClasses.SequenceRecordClass", "question", "GenomicSequenceQuestions.SequencesByPloidy");
-	  addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByCopyNumber");
-	  addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByCopyNumberComparison");
+        addWdkReference("SequenceRecordClasses.SequenceRecordClass", "question", "GenomicSequenceQuestions.SequencesByPloidy");
+        addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByCopyNumber");
+        addWdkReference("TranscriptRecordClasses.TranscriptRecordClass", "question", "GeneQuestions.GenesByCopyNumberComparison");
       }
+
+      // ---- Sample record -------------------------------------------------------------
       addWdkReference("SampleRecordClasses.SampleRecordClass", "table", "Datasets");
       addWdkReference("SampleRecordClasses.SampleRecordClass", "table", "Characteristics");
       addWdkReference("SampleRecordClasses.SampleRecordClass", "table", "ProcessedSample");
-      
-
  }
 
 

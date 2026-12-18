@@ -29,7 +29,7 @@ sub new {
         $store = ApiCommonModel::Model::JBrowseTrackConfig::GFFStore->new($args);
     }
     else {
-        # TODO
+        $store = ApiCommonModel::Model::JBrowseTrackConfig::GFFStore->new($args);
     }
 
     $self->setStore($store);
@@ -43,6 +43,8 @@ sub new {
     $self->setMaxFeatureScreenDensity(0.5);
 
     $self->setRegionFeatureDensities(JSON::true);
+
+    $self->setJBrowse2Color($self->veupathJexl('veupathPostTranslationalModColor'));
 
     return $self;
 }

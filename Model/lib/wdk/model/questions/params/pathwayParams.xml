@@ -58,7 +58,7 @@
                      prompt="Pathway Source"
                      quote="true">
             <help>Use only pathways from the selected source in this query.</help>
-            <suggest default="Any" />
+            <suggest default="KEGG" />
         </flatVocabParam>
 
         <flatVocabParam name="metabolic_pathway_id" 
@@ -133,8 +133,18 @@
            , sres.externaldatabaserelease edr
            where pa.EXTERNAL_DB_NAME = ed.NAME
            and edr.EXTERNAL_DATABASE_ID = ed.EXTERNAL_DATABASE_ID
-           UNION
-           select 'Any' as display, 'Any' as term, 1 as internal
+           and exists (
+               select 1
+               from apidbtuning.TranscriptPathway tp
+               where tp.pathway_id = pa.pathway_id
+                 and (tp.project_id = '@PROJECT_ID@' or 'UniDB' = '@PROJECT_ID@')
+           )
+           -- The EXISTS above cannot exclude these: TranscriptPathway is EC-inferred, so
+           -- genes of any project match them. Site ownership is nowhere in the data --
+           -- DatasetDatasource.project_id is 'GenomicsDB' for all four pathway datasets.
+           and (pa.pathway_source not in ('BioCyc_LeishCyc', 'BioCyc_TrypanoCyc')
+                or '@PROJECT_ID@' in ('TriTrypDB', 'UniDB'))
+           order by display
             </sql>
         </sqlQuery>
 
@@ -184,14 +194,19 @@
             , CONCAT('(', pa.source_id,') (' , pa.pathway_source , ')' ) as term
             , pa.pathway_id as internal
             FROM webready.PathwayAttributes pa
-            , apidbtuning.TranscriptPathway tp
             , sres.externaldatabase ed
             , sres.externaldatabaserelease edr
-            WHERE tp.pathway_id = pa.pathway_id
-            AND pa.external_db_name = ed.name
-            AND edr.external_database_id = ed.external_database_id
-            AND (edr.external_database_release_id = $$pathways_source$$ OR $$pathways_source$$=1)
-            AND (tp.project_id = '@PROJECT_ID@' or 'UniDB' = '@PROJECT_ID@')
+            WHERE
+                pa.external_db_name = ed.name
+                AND edr.external_database_id = ed.external_database_id
+                AND (edr.external_database_release_id = $$pathways_source$$ OR $$pathways_source$$=1)
+                AND EXISTS (
+                    SELECT 1
+                    FROM apidbtuning.TranscriptPathway tp
+                    WHERE
+                        tp.pathway_id = pa.pathway_id
+                        AND (tp.project_id = '@PROJECT_ID@' or 'UniDB' = '@PROJECT_ID@')
+                )
             UNION
             SELECT 'N/A' as display, 'N/A' as term, 0 as internal
             </sql>

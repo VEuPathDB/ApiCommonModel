@@ -24,7 +24,7 @@ sub processOrganism {
   ### Create rnaseq hash and extract datasetName
   my $allDatasetPropertiesForAssayType = ($datasetProps->{lc($technologyType)});
 
-  foreach my $datasetName (keys %$allDatasetPropertiesForAssayType) {
+  foreach my $datasetName (sort keys %$allDatasetPropertiesForAssayType) {
     my %studyProperties = %{$allDatasetPropertiesForAssayType->{$datasetName}};
     next unless($datasetName =~ /_chipSeq_RSRC/ || $datasetName =~ /_rnaSeq_RSRC/);
     my $category = $studyProperties{category};
@@ -47,7 +47,8 @@ sub processOrganism {
     # EXAMPLE:
     #/var/www/Common/apiSiteFilesMirror/webServices/PlasmoDB/build-42/Pfalciparum3D7/bigwig/pfal3D7_Caro_ribosome_profiling_rnaSeq_RSRC/metadata_unlogged
 
-    my $bigWigRelativePath = "$projectName/build-$buildNumber/${nameForFileNames}/bulkrnaseq/bigwig/$datasetName";
+    my $assaySubDir = $technologyType eq 'ChIPSeq' ? 'chipSeq' : 'bulkrnaseq';
+    my $bigWigRelativePath = "$projectName/build-$buildNumber/${nameForFileNames}/$assaySubDir/bigwig/$datasetName";
     #print $bigWigRelativePath."\n";
     my $metadataFile = "$webservicesDir/$bigWigRelativePath/$metadataBase";
     #print $metadataFile."\n";
@@ -180,6 +181,10 @@ sub processOrganism {
 
     push @{$result->{tracks}}, $uniqueMultiBigWigDensity if($uniqueMultiBigWigDensity); # ChipSeq are all unique
 
+    # JBrowse 2 has no density variant; ChIP-seq is one multi-wiggle per experiment there.
+    if ($technologyType eq 'ChIPSeq' && $applicationType eq 'jbrowse2') {
+      push @{$result->{tracks}}, $uniqueMultiBigWigXYPlot if($uniqueMultiBigWigXYPlot);
+    }
     if ($technologyType eq 'RNASeq') {
       push @{$result->{tracks}}, $multiBigWigDensity if($multiBigWigDensity);
       push @{$result->{tracks}}, $multiBigWigXYPlot if($multiBigWigXYPlot);
@@ -213,7 +218,8 @@ sub addConfiguration {
   
   my $displayNameSuffix = "Coverage";
 
-  my $relativePathToFile = "${nameForFileNames}/bulkrnaseq/bigwig/$datasetName/$file";
+  my $subDir = $technologyType eq 'ChIPSeq' ? 'chipSeq' : 'bulkrnaseq';
+  my $relativePathToFile = "${nameForFileNames}/$subDir/bigwig/$datasetName/$file";
 
   my $coverageObj = ApiCommonModel::Model::JBrowseTrackConfig::SingleCoverageTrackConfig->new({ dataset_config => $datasetConfig,
                                                                                                 project_name => $projectName,

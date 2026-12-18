@@ -22,7 +22,7 @@
               FROM matches
           )
           SELECT ##WDK_CACHE_INSTANCE_ID##,
-                row_number() OVER () + the_max, 0, source_id, gene_source_id, project_id, 'n'
+                row_number() OVER () + the_max, 0, source_id, gene_source_id, project_id, 'N'
           FROM row_offset, mismatches
         ]]>
       </sql>
@@ -134,7 +134,8 @@
       <sql>
         <![CDATA[
           SELECT t.source_id, t.gene_source_id, t.project_id, 'Y' as matched_result
-          FROM webready.TranscriptAttributes_p t
+	FROM webready.TranscriptAttributes_p t
+	WHERE (t.project_id = '@PROJECT_ID@' or 'UniDB' = '@PROJECT_ID@')
         ]]>
       </sql>
     </sqlQuery>
@@ -166,6 +167,7 @@
       <wsColumn name="matched_result" width="1" wsName="matched_result"/>
       <wsColumn name="effectSize" width="25" columnType="float" wsName="effectSize"/>
       <wsColumn name="pValue" width="25" columnType="float" wsName="pValue"/>
+      <wsColumn name="adjustedPValue" width="25" columnType="float" wsName="adjustedPValue"/>
     </processQuery>
 
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
@@ -537,13 +539,29 @@
 
 
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
-    <processQuery name="GenesByUserDatasetEdaSubsetGeneric" processName="org.apidb.apicomplexa.wsfplugin.eda.GeneEdaSubsetPlugin">
+    <processQuery name="GenesByPhenotypeUserDataset" processName="org.apidb.apicomplexa.wsfplugin.eda.GeneEdaSubsetPlugin">
       <paramRef ref="userDatasetParams.eda_dataset_id" />
       <paramRef ref="geneParams.eda_analysis_spec"/>
       <wsColumn name="gene_source_id" width="50" wsName="gene_source_id"/>
       <wsColumn name="source_id" width="50" wsName="source_id"/>
       <wsColumn name="project_id" width="20" wsName="project_id"/>
       <wsColumn name="matched_result" width="1" wsName="matched_result"/>
+    </processQuery>
+
+    <processQuery name="GenesByDESeqUserDataset" processName="org.apidb.apicomplexa.wsfplugin.eda.GeneEdaVizWithComputePlugin">
+      <paramRef ref="userDatasetParams.eda_dataset_id"
+		queryRef="GeneVQ.DESeqUserDataset"
+		prompt="RNA-Seq Raw Counts User Dataset">
+         <help>A public RNA-Seq Raw Counts User Dataset, or a private one you have imported into your workspace, and that is installed in this website </help>
+      </paramRef>	
+      <paramRef ref="geneParams.eda_analysis_spec"/>
+      <wsColumn name="gene_source_id" width="50" wsName="gene_source_id"/>
+      <wsColumn name="source_id" width="50" wsName="source_id"/>
+      <wsColumn name="project_id" width="20" wsName="project_id"/>
+      <wsColumn name="matched_result" width="1" wsName="matched_result"/>
+      <wsColumn name="effectSize" width="25" columnType="float" wsName="effectSize"/>
+      <wsColumn name="pValue" width="25" columnType="float" wsName="pValue"/>
+      <wsColumn name="adjustedPValue" width="25" columnType="float" wsName="adjustedPValue"/>
     </processQuery>
 
     <processQuery name="GenesByEdaSubsetGeneric" processName="org.apidb.apicomplexa.wsfplugin.eda.GeneEdaSubsetPlugin">
@@ -909,9 +927,9 @@
                   , ', '
                 ) AS source
               FROM dots.aaSequenceEnzymeClass asec, sres.enzymeClass ec, webready.TranscriptAttributes_p ta
-              WHERE ta.taxon_id IN (
+              WHERE ta.taxon_id::text IN (
                   -- Taxon_IDs sql
-                  SELECT string_agg(internal::VARCHAR, ', ') AS internal
+                  SELECT string_agg(internal::text, ', ') AS internal
                   FROM
                     ApidbTuning.OrganismTree ot
                     , (
@@ -1067,7 +1085,7 @@
       <sql>
         <![CDATA[
           SELECT source_id, gene_source_id, 'Y' as matched_result, project_id
-          FROM webready.TranscriptAttributes_p
+          FROM apidbtuning.TranscriptAttributes
           WHERE source_id in ($$gene_model_char$$)
         ]]>
       </sql>
@@ -1110,10 +1128,10 @@
                              WHERE source_id = qr.source_id)
             where wdk_instance_id = ##WDK_CACHE_INSTANCE_ID##
               and source_id in (SELECT source_id
-                                FROM webready.ProteinAttributes
+                                FROM apidbtuning.ProteinAttributes
                                 )
               and source_id not in (SELECT source_id
-                                    FROM webready.TranscriptAttributes
+                                    FROM apidbtuning.TranscriptAttributes
                                 )
           ]]>
         </sql>
@@ -1220,7 +1238,7 @@
         </paramValue>
         <paramValue name="BlastDatabaseOrganism">Babesia bovis T2Bo</paramValue>
       </testParamValues>
-      <testParamValues includeProjects="FungiDB,HostDB,SchistoDB,UniDB,VectorBase,InitDB">
+      <testParamValues includeProjects="FungiDB,HostDB,HelminthDB,UniDB,VectorBase,InitDB">
         <paramValue name="BlastQuerySequence"></paramValue>
         <paramValue name="BlastDatabaseOrganism"></paramValue>
       </testParamValues>
@@ -1370,7 +1388,7 @@
         </paramValue>
         <paramValue name="MultiBlastDatabaseOrganism">Babesia bovis T2Bo</paramValue>
       </testParamValues>
-      <testParamValues includeProjects="FungiDB,HostDB,SchistoDB,UniDB,VectorBase,InitDB">
+      <testParamValues includeProjects="FungiDB,HostDB,HelminthDB,UniDB,VectorBase,InitDB">
         <paramValue name="BlastQuerySequence"></paramValue>
         <paramValue name="MultiBlastDatabaseOrganism"></paramValue>
       </testParamValues>
@@ -1688,7 +1706,6 @@
     <sqlQuery name="GenesByOrthologs" doNotTest="true">
       <paramRef ref="geneParams.gene_result"/>
       <paramRef ref="organismParams.organism" />
-      <paramRef ref="geneParams.isSyntenic" />
       <column name="source_id"/>
       <column name="gene_source_id"/>
       <column name="matched_result"/>
@@ -1698,54 +1715,65 @@
 
       <sql >
         <![CDATA[
-          WITH inputs AS (
-            SELECT gene_source_id, max(wdk_weight) AS wdk_weight
-            FROM $$gene_result$$
-            GROUP BY gene_source_id
-          ),
-          syn_pairs AS (
-	    SELECT DISTINCT ga.source_id, sg.syn_na_feature_id, 1 AS is_syntenic
-	    FROM webready.syntenicgene_p sg, webready.GeneAttributes_p ga
-            WHERE sg.na_sequence_id = ga.na_sequence_id
-	      AND ga.org_abbrev IN (%%PARTITION_KEYS%%)
-	      AND sg.syn_organism_abbrev IN ($$organism$$)
-	      AND sg.end_max >= ga.start_min
-	      AND sg.start_min <= ga.end_max
-          ), all_pairs AS (
-	    SELECT gog.gene_id as source_id
-	    	 , gog.project_id
-		 , ota.gene_source_id AS ortho_gene_source_id
-		 , ota.source_id AS ortho_source_id
-		 , ota.gene_na_feature_id AS ortho_na_feature_id
-		 , ota.project_id AS ortho_project_id
-		 , ota.transcript_product AS ortho_product
-		 , ota.org_abbrev AS ortho_org_abbrev
-	     FROM webready.GeneOrthologGroup gog
-	     JOIN webready.TranscriptOrthologGroup tog ON gog.group_id = tog.group_id
-	     JOIN webready.TranscriptAttributes_p ota ON tog.source_id = ota.source_id
-	     JOIN apidb.Organism o ON ota.taxon_id = o.taxon_id
-	     WHERE ota.org_abbrev IN ($$organism$$)
-	      AND gog.org_abbrev IN (%%PARTITION_KEYS%%)
-	 ), OrthologousTranscripts as (
-            SELECT distinct all_pairs.*
-                 , COALESCE(syn_pairs.is_syntenic, 0) AS is_syntenic
-            FROM all_pairs
-            LEFT JOIN syn_pairs
-    		  ON all_pairs.source_id = syn_pairs.source_id
-                  AND all_pairs.ortho_na_feature_id = syn_pairs.syn_na_feature_id
-	  )
-          select otx.ortho_gene_source_id as gene_source_id,
-                 otx.ortho_source_id as source_id,
-                 'Y' AS matched_result,
-                 max(otx.ortho_project_id) as project_id,
-                 substr(string_agg(otx.source_id, ','  ORDER BY otx.source_id) , 1, 4000) AS orthologs,
-                 max(inputs.wdk_weight) AS wdk_weight
-          from inputs, OrthologousTranscripts otx
-          where inputs.gene_source_id = otx.source_id
-             and (otx.is_syntenic = 1 OR $$isSyntenic$$ = 'no')
-             and otx.ortho_org_abbrev IN ($$organism$$)
-          group by otx.ortho_source_id, otx.ortho_gene_source_id
+WITH inputs AS (
+    SELECT gene_source_id, MAX(wdk_weight) AS wdk_weight
+    FROM $$gene_result$$
+    GROUP BY gene_source_id
+)
+SELECT
+    ota.gene_source_id                                                          AS gene_source_id,
+    ota.source_id                                                               AS source_id,
+    'Y'                                                                         AS matched_result,
+    MAX(ota.project_id)                                                         AS project_id,
+    SUBSTR(STRING_AGG(DISTINCT gog.gene_id, ',' ORDER BY gog.gene_id), 1, 4000) AS orthologs,
+    MAX(i.wdk_weight)                                                           AS wdk_weight
+FROM inputs i
+    JOIN webready.GeneOrthologGroup gog ON gog.gene_id = i.gene_source_id
+    JOIN webready.TranscriptOrthologGroup tog ON tog.group_id = gog.group_id
+    JOIN webready.TranscriptAttributes_p ota ON ota.source_id = tog.source_id
+WHERE ota.org_abbrev IN ($$organism$$)
+GROUP BY ota.source_id, ota.gene_source_id
+        ]]>
+      </sql>
 
+    </sqlQuery>
+
+    <sqlQuery name="GenesBySyntenicOrthologs" doNotTest="true">
+      <paramRef ref="geneParams.gene_result"/>
+      <paramRef ref="organismParams.organism" />
+      <column name="source_id"/>
+      <column name="gene_source_id"/>
+      <column name="matched_result"/>
+      <column name="project_id"/>
+      <column name="wdk_weight"/>
+      <column name="orthologs"/>
+
+      <sql >
+        <![CDATA[
+WITH inputs AS (
+    SELECT gene_source_id, MAX(wdk_weight) AS wdk_weight
+    FROM $$gene_result$$
+    GROUP BY gene_source_id
+)
+SELECT
+    ota.gene_source_id                                                          AS gene_source_id,
+    ota.source_id                                                               AS source_id,
+    'Y'                                                                         AS matched_result,
+    MAX(ota.project_id)                                                         AS project_id,
+    SUBSTR(STRING_AGG(DISTINCT gog.gene_id, ',' ORDER BY gog.gene_id), 1, 4000) AS orthologs,
+    MAX(i.wdk_weight)                                                           AS wdk_weight
+FROM inputs i
+    JOIN webready.GeneOrthologGroup gog ON gog.gene_id = i.gene_source_id
+    JOIN webready.GeneAttributes_p ga ON ga.source_id = gog.gene_id AND ga.org_abbrev = gog.org_abbrev
+    JOIN webready.SyntenicGene_p sg
+         ON sg.na_sequence_id = ga.na_sequence_id AND sg.end_max >= ga.start_min AND sg.start_min <= ga.end_max
+    JOIN webready.TranscriptOrthologGroup tog ON tog.group_id = gog.group_id
+    JOIN webready.TranscriptAttributes_p ota
+         ON ota.source_id = tog.source_id AND ota.gene_na_feature_id = sg.syn_na_feature_id
+WHERE ga.org_abbrev IN (%%PARTITION_KEYS%%)
+    AND sg.syn_organism_abbrev IN ($$organism$$)
+    AND ota.org_abbrev IN ($$organism$$)
+    GROUP BY ota.source_id, ota.gene_source_id
         ]]>
       </sql>
 
@@ -1845,12 +1873,16 @@
       </postCacheUpdateSql>
 
       <testParamValues>
+        <paramValue name="organismAbbrev">tbruTREU927</paramValue>
         <paramValue name="cellularLocImageDataset">TrypTag</paramValue>
+        <paramValue name="cellularLocImageType">Any</paramValue>
         <paramValue name="go_typeahead_cl">N/A</paramValue>
         <paramValue name="go_term">binding</paramValue>
       </testParamValues>
 
+      <paramRef ref="organismParams.organismAbbrev"/>
       <paramRef ref="geneParams.cellularLocImageDataset"/>
+      <paramRef ref="geneParams.cellularLocImageType"/>
       <paramRef ref="geneParams.go_typeahead_cl"/>
       <paramRef ref="geneParams.go_term"/>
       <column name="project_id"/>
@@ -1862,6 +1894,15 @@
       <column name="image"/>
       <sql>
         <![CDATA[
+          -- webready.transcriptattributes_p and gotermsummary_p are partitioned by
+          -- org_abbrev; filtering on $$organismAbbrev$$ (set per-dataset from
+          -- the template's ${organismAbbrev}) prunes to a single organism partition, which
+          -- is what keeps this fast (the apidbtuning views have no na_feature_id-leading
+          -- index and were catastrophically slow here).
+          -- Images (apidb.nafeatureimage) for these datasets always attach to the GENE
+          -- feature (verified: 100% GeneFeature for both TrypTag and the Giardia DawsonLab
+          -- set), so a single equality join on gene_na_feature_id suffices -- no
+          -- gene-vs-transcript OR needed.
           SELECT gs.transcript_source_id AS source_id
             , gs.gene_source_id
             , ta.project_id
@@ -1869,26 +1910,33 @@
             , string_agg(DISTINCT gs.evidence_code, ', ') AS evidence_code
             , string_agg(regexp_replace(fi.note, ' <a href.+$', NULL), '; ') AS note
             , max(fi.image_uri) AS image
-          FROM apidbtuning.TranscriptAttributes ta
-            , apidbtuning.GoTermSummary gs
+          FROM webready.transcriptattributes_p ta
+            , webready.gotermsummary_p gs
             , apidb.nafeatureimage fi
             , sres.externaldatabaserelease r
             , sres.externaldatabase d
-          WHERE ta.aa_sequence_id = gs.aa_sequence_id
+          WHERE ta.org_abbrev = $$organismAbbrev$$
+            AND gs.org_abbrev = $$organismAbbrev$$
+            AND ta.aa_sequence_id = gs.aa_sequence_id
             -- Join to external database to filter by dataset
             AND fi.external_database_release_id = r.external_database_release_id
             AND r.external_database_id = d.external_database_id
             AND d.name = $$cellularLocImageDataset$$
+            -- Filter by image type / tag location (LIKE pattern from vocab; 'Any' -> '%')
+            AND fi.image_type LIKE $$cellularLocImageType$$
             -- Filter by GO term
             AND (
               gs.go_id IN ($$go_typeahead_cl$$)
               OR (
-                gs.go_term_name LIKE REPLACE($$go_term$$, '*', '%')
-                OR gs.go_id LIKE REPLACE($$go_term$$, '*', '%')
-                OR CONCAT(gs.go_id, ' : ', gs.go_term_name) LIKE REPLACE($$go_term$$, '*', '%')
+                $$go_term$$ != 'N/A' AND (
+                  gs.go_term_name LIKE REPLACE($$go_term$$, '*', '%')
+                  OR gs.go_id LIKE REPLACE($$go_term$$, '*', '%')
+                  OR CONCAT(gs.go_id, ' : ', gs.go_term_name) LIKE REPLACE($$go_term$$, '*', '%')
+                )
               )
             )
-            AND (fi.na_feature_id = ta.gene_na_feature_id OR fi.na_feature_id = ta.na_feature_id)
+            -- Images attach to the gene feature (see note above)
+            AND fi.na_feature_id = ta.gene_na_feature_id
           GROUP BY gs.transcript_source_id, gs.gene_source_id, ta.project_id
         ]]>
       </sql>
@@ -2112,12 +2160,68 @@
 
 
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
+    <!-- Genes By Variant Characteristics -->
+    <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
+
+    <!-- The precomputed sibling of GenesByNgsSnps. Both answer "which genes have
+         variants like this", and the difference is not performance:
+
+           GenesByNgsSnps   HSSS computes over the SAMPLE SET THE USER PICKED.
+                            Minutes. Read-frequency, MAF and percent-called thresholds
+                            are the point of the search.
+           this query       reads statistics precomputed over the WHOLE LOADED COHORT.
+                            Milliseconds. No sample set, no thresholds, and the numbers
+                            are the same ones the gene record page shows.
+
+         Keep both. Replacing that one with this one would delete the sample-set
+         comparison; not having this one leaves the record page and the search
+         disagreeing about the same gene with no explanation.
+
+         All the filtering lives in geneParams.gene_variant_stats, so this query has no
+         per-statistic predicates and nothing to keep in sync when a statistic is added
+         - see that param for why a filterParam rather than a set of numberRangeParams.
+         FilterParamNewHandler.toInternalValue returns "SELECT internal FROM (...)",
+         a cached SUBQUERY rather than a value list, which is what makes IN () sound
+         here at 27k genes.
+
+         The organism predicate is not redundant with the filter's own organism scoping:
+         it keeps partition pruning available on TranscriptAttributes. -->
+    <sqlQuery name="GenesByVariantCharacteristics">
+      <paramRef ref="organismParams.organism_select_none" queryRef="organismVQ.withVariantSummary"/>
+      <paramRef ref="geneParams.gene_variant_stats"/>
+      <column name="source_id"/>
+      <column name="gene_source_id"/>
+      <column name="project_id"/>
+      <column name="matched_result"/>
+      <sql>
+        <![CDATA[
+          SELECT ta.source_id
+               , ta.gene_source_id
+               , ta.project_id
+               , 'Y' AS matched_result
+          -- join to TranscriptAttributes, not a bare select from the summary:
+          -- GeneVariationSummary is one row per GENE but this search returns
+          -- TranscriptRecordClass rows, so every transcript of a matching gene must
+          -- come back. GenesByNgsSnps reaches the same end with postCacheUpdateSql
+          -- because a processQuery has no join to hang this on; a sqlQuery does.
+          FROM ApidbTuning.GeneVariationSummary gvs
+          JOIN ApidbTuning.TranscriptAttributes ta
+            ON ta.gene_source_id = gvs.gene_source_id
+           AND ta.project_id     = gvs.project_id
+          WHERE gvs.org_abbrev IN ($$organism_select_none$$)
+            AND ta.source_id IN ($$gene_variant_stats$$)
+        ]]>
+      </sql>
+    </sqlQuery>
+
+
+    <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
     <!-- Ortholog pattern -->
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
 
     <sqlQuery name="GenesByOrthologPattern" >
 
-      <testParamValues includeProjects="FungiDB,HostDB,SchistoDB,UniDB,VectorBase,InitDB">
+      <testParamValues includeProjects="FungiDB,HostDB,HelminthDB,UniDB,VectorBase,InitDB">
         <paramValue name="included_species">FILL</paramValue>
         <paramValue name="excluded_species">FILL</paramValue>
         <paramValue name="organism">FILL</paramValue>
@@ -2328,6 +2432,9 @@
 
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
     <!-- Genes by functional gene list -->
+    <!--  Nov 2026: a gene can be in apidb.nafeaturelist more than once for the same list,
+          so a join returned duplicate transcripts that broke the cache table and the bfmv.
+          EXISTS returns each transcript once. -->
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
 
     <sqlQuery name="GenesByGeneList"  >
@@ -2340,9 +2447,11 @@
       <sql>
         <![CDATA[
           SELECT ta.source_id, ta.gene_source_id, 'Y' as matched_result, ta.project_id
-          FROM webready.TranscriptAttributes_p ta, apidb.nafeaturelist nfl
-          WHERE ta.gene_na_feature_id = nfl.na_feature_id
-            AND nfl.protocol_app_node_id = $$geneListParam$$
+          FROM webready.TranscriptAttributes_p ta
+          WHERE EXISTS (SELECT 1
+                          FROM apidb.nafeaturelist nfl
+                         WHERE nfl.na_feature_id = ta.gene_na_feature_id
+                           AND nfl.protocol_app_node_id = $$geneListParam$$)
         ]]>
       </sql>
     </sqlQuery>
@@ -2354,7 +2463,7 @@
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
 
     <sqlQuery name="GenesWithEpitopes"
-              includeProjects="AmoebaDB,CryptoDB,ToxoDB,PlasmoDB,GiardiaDB,TrichDB,TriTrypDB,PiroplasmaDB,FungiDB,VectorBase,MicrosporidiaDB,UniDB">
+              includeProjects="AmoebaDB,CryptoDB,ToxoDB,PlasmoDB,GiardiaDB,TrichDB,TriTrypDB,PiroplasmaDB,FungiDB,VectorBase,MicrosporidiaDB,UniDB,HelminthDB">
       <paramRef ref="organismParams.organism" queryRef="organismVQ.withEpitopes"/>
       <!-- TEMPLATE_ANCHOR geneEpitopeOrganismOverride -->
 
@@ -2378,9 +2487,11 @@
 	WHERE ae.aa_sequence_id = ta.aa_sequence_id
 	AND ta.org_abbrev in ($$organism$$)
 	AND ae.org_abbrev in ($$organism$$)
-	AND ae.taxon_match <= $$taxon_match$$
+	-- mismatches counts defects, so <= admits them; taxon_match/protein_match
+	-- flag a match, so a param of 0 must drop the non-matches, not keep only them
+	AND (ae.taxon_match = 1 OR $$taxon_match$$ = 1)
         AND ae.mismatches <= $$peptide_mismatch$$
-        AND ae.protein_match <= $$protein_match$$
+        AND (ae.protein_match = 1 OR $$protein_match$$ = 1)
 	GROUP BY ta.project_id, ta.gene_source_id, ta.source_id
         ]]>
       </sql>
@@ -2457,7 +2568,7 @@
               , ta.gene_source_id
               , ms.modification_type
               , ms.residue
-              , 1 + ms.residue_location AS residue_location
+              , ms.residue_location
               FROM apidbtuning.msmodifiedpeptidesummary_p ms
               , apidbtuning.TranscriptAttributes ta
               WHERE ta.source_id = ms.source_id
@@ -2513,10 +2624,10 @@
 
       <!-- TODO:  check this param.  not there in trunk when merged-->
 
-        <paramRef ref="organismParams.organismSinglePick" queryRef="organismVQ.withChromosomes" displayType="select" includeProjects="CryptoDB,TriTrypDB,ToxoDB,PlasmoDB,MicrosporidiaDB,PiroplasmaDB,GiardiaDB,HostDB,FungiDB,VectorBase,UniDB" quote="true"> <help>Select the organism you wish to query against.</help></paramRef>
+        <paramRef ref="organismParams.organismSinglePick" queryRef="organismVQ.withChromosomes" displayType="select" includeProjects="CryptoDB,TriTrypDB,ToxoDB,PlasmoDB,MicrosporidiaDB,PiroplasmaDB,GiardiaDB,HostDB,FungiDB,VectorBase,UniDB,HelminthDB" quote="true"> <help>Select the organism you wish to query against.</help></paramRef>
 
       <paramRef ref="sharedParams.chromosomeOptional"
-                includeProjects="UniDB,PlasmoDB,ToxoDB,CryptoDB,TriTrypDB,MicrosporidiaDB,PiroplasmaDB,GiardiaDB,HostDB,FungiDB,VectorBase"
+                includeProjects="UniDB,PlasmoDB,ToxoDB,CryptoDB,TriTrypDB,MicrosporidiaDB,PiroplasmaDB,GiardiaDB,HostDB,FungiDB,VectorBase,HelminthDB"
                 queryRef="SharedVQ.ChromosomeOrderNum"/>
       <paramRef ref="sharedParams.sequenceId"/>
       <paramRef ref="sharedParams.start_point"/>
@@ -2527,7 +2638,7 @@
       <column name="matched_result"/>
       <column name="dynamic_location"/>
 
-      <sql includeProjects="TriTrypDB,MicrosporidiaDB,PlasmoDB,CryptoDB,ToxoDB,PiroplasmaDB,GiardiaDB,HostDB,FungiDB,VectorBase,UniDB">
+      <sql includeProjects="TriTrypDB,MicrosporidiaDB,PlasmoDB,CryptoDB,ToxoDB,PiroplasmaDB,GiardiaDB,HostDB,FungiDB,VectorBase,UniDB,HelminthDB">
         <![CDATA[
           SELECT gatr.source_id as source_id, 'Y' as matched_result
             , gatr.project_id, gatr.gene_source_id
@@ -2539,7 +2650,7 @@
             AND (gatr.start_min <= REGEXP_REPLACE('$$end_point$$', ',| ','')::numeric OR REGEXP_REPLACE('$$end_point$$', ',| ','')::numeric = 0)
         ]]>
       </sql>
-      <sql includeProjects="TrichDB,AmoebaDB,SchistoDB,InitDB">
+      <sql includeProjects="TrichDB,AmoebaDB,InitDB">
         <![CDATA[
             SELECT DISTINCT gatr.source_id, gatr.gene_source_id, gatr.project_id, 'Y' as matched_result,
               CONCAT(fl.sequence_source_id, ': ', trim(to_char(fl.start_min,'999,999,999')), ' - ', trim(to_char(fl.end_max,'999,999,999')), CASE WHEN fl.is_reversed = 1 THEN ' (-)' ELSE ' (+)' END) as dynamic_location
@@ -2580,138 +2691,6 @@
 
 
 
-    <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
-    <!-- Genes By Snps -->
-    <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
-
-    <processQuery name="GenesBySnps" includeProjects="TODO??"                  processName="org.apidb.apicomplexa.wsfplugin.highspeedsnpsearch.FindGenesWithChipSnpCharsPlugin">
-
-      <postCacheUpdateSql>
-        <sql>
-          <![CDATA[
-            -- set source_id
-            UPDATE ##WDK_CACHE_TABLE##
-            SET source_id = (SELECT min(source_id)
-                             FROM apidbtuning.TranscriptAttributes
-                             WHERE gene_source_id = ##WDK_CACHE_TABLE##.gene_source_id
-                             )
-            WHERE wdk_instance_id = ##WDK_CACHE_INSTANCE_ID##
-              AND source_id is null
-          ]]>
-        </sql>
-      </postCacheUpdateSql>
-
-      <postCacheUpdateSql excludeProjects="UniDB">
-        <sql>
-          <![CDATA[
-            -- insert missing transcripts of included genes
-            INSERT INTO ##WDK_CACHE_TABLE## -- query-specific version
-            ( wdk_instance_id, wdk_row_id, wdk_weight, source_id, gene_source_id, project_id, matched_result, cds_snp_density
-            , chip_dn_ds_ratio, chip_num_synonymous, chip_num_non_synonymous, num_noncoding, num_nonsense, chip_total_snps)
-            WITH matches AS (
-              SELECT *
-              FROM ##WDK_CACHE_TABLE##
-              WHERE wdk_instance_id = ##WDK_CACHE_INSTANCE_ID##
-            ) , row_offset AS (
-              SELECT max(wdk_row_id) AS the_max
-              FROM matches
-            ) , mismatches AS (
-              SELECT source_id, gene_source_id, project_id
-              FROM apidbtuning.TranscriptAttributes
-              WHERE gene_source_id IN ( SELECT gene_source_id FROM matches )
-              EXCEPT
-              SELECT source_id, gene_source_id, project_id
-              FROM matches
-            )
-            SELECT ##WDK_CACHE_INSTANCE_ID##
-              , row_number() OVER () + the_max
-              , 0
-              , mm.source_id
-              , mm.gene_source_id
-              , mm.project_id
-              , 'Y'
-              , wct.cds_snp_density
-              , wct.chip_dn_ds_ratio
-              , wct.chip_num_synonymous
-              , wct.chip_num_non_synonymous
-              , wct.num_noncoding
-              , wct.num_nonsense
-              , wct.chip_total_snps
-            FROM row_offset ro, mismatches mm, ##WDK_CACHE_TABLE## wct
-            WHERE mm.gene_source_id = wct.gene_source_id
-             ]]>
-        </sql>
-      </postCacheUpdateSql>
-
-      <postCacheUpdateSql includeProjects="UniDB">
-        <sql>
-          <![CDATA[
-            -- insert missing transcripts of included genes
-            INSERT INTO ##WDK_CACHE_TABLE## -- query-specific version
-            ( wdk_instance_id, wdk_row_id, wdk_weight, source_id, gene_source_id, matched_result, cds_snp_density, chip_dn_ds_ratio
-            , chip_num_synonymous, chip_num_non_synonymous, num_noncoding, num_nonsense, chip_total_snps)
-            WITH matches AS (
-              SELECT *
-              FROM ##WDK_CACHE_TABLE##
-              WHERE wdk_instance_id = ##WDK_CACHE_INSTANCE_ID##
-            ) , row_offset AS (
-              SELECT max(wdk_row_id) AS the_max
-              FROM matches
-            ) , mismatches AS (
-              SELECT source_id, gene_source_id
-              FROM apidbtuning.TranscriptAttributes
-              WHERE gene_source_id IN ( SELECT gene_source_id FROM matches )
-              EXCEPT
-              SELECT source_id, gene_source_id
-              FROM matches
-            )
-            SELECT ##WDK_CACHE_INSTANCE_ID##
-              , row_number() OVER () + the_max
-              , 0
-              , mm.source_id
-              , mm.gene_source_id
-              , 'Y'
-              , wct.cds_snp_density
-              , wct.chip_dn_ds_ratio
-              , wct.chip_num_synonymous
-              , wct.chip_num_non_synonymous
-              , wct.num_noncoding
-              , wct.num_nonsense
-              , wct.chip_total_snps
-            FROM row_offset ro, mismatches mm, ##WDK_CACHE_TABLE## wct
-            WHERE mm.gene_source_id = wct.gene_source_id
-             ]]>
-        </sql>
-      </postCacheUpdateSql>
-
-      <paramRef ref="organismParams.organismSinglePick" queryRef="organismVQ.withChromosomesSNPs" visible="false"
-                quote="true"/>
-      <paramRef ref="sharedParams.snp_assay_type"/>
-      <paramRef ref="snpChipParams.ref_samples_filter_metadata" prompt="Samples"/>
-      <paramRef ref="snpParams.WebServicesPath"/>
-      <paramRef ref="snpChipParams.ReadFrequencyPercent" visible="false"/>
-      <paramRef ref="snpParams.MinPercentMinorAlleles"/>
-      <paramRef ref="snpParams.MinPercentIsolateCalls"/>
-      <paramRef ref="geneParams.snp_class"/>
-      <paramRef ref="geneParams.occurrences_lower"/>
-      <paramRef ref="geneParams.occurrences_upper"/>
-      <paramRef ref="geneParams.dn_ds_ratio_lower"/>
-      <paramRef ref="geneParams.dn_ds_ratio_upper"/>
-      <paramRef ref="geneParams.snp_density_lower"/>
-      <paramRef ref="geneParams.snp_density_upper"/>
-      <wsColumn name="source_id"/>
-      <wsColumn name="gene_source_id" width="50" wsName="gene_source_id"/>
-      <wsColumn name="project_id" excludeProjects="UniDB"/>
-      <wsColumn name="matched_result" width="1" wsName="matched_result"/>
-      <wsColumn name="cds_snp_density" columnType="float"/>
-      <wsColumn name="chip_dn_ds_ratio" columnType="float"/>
-      <wsColumn name="chip_num_synonymous" columnType="number"/>
-      <wsColumn name="chip_num_non_synonymous" columnType="number"/>
-      <wsColumn name="num_noncoding" columnType="number"/>
-      <wsColumn name="num_nonsense" columnType="number"/>
-      <wsColumn name="chip_total_snps" columnType="number"/>
-    </processQuery>
-
 
     <!-- disused
      -->
@@ -2720,15 +2699,14 @@
     <!-- Genes By NGS Snps -->
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
 
-<!-- UNCOMMENT WHEN SNPS are AVAILABLE 
     <processQuery name="GenesByNgsSnps"
-                  includeProjects="AmoebaDB,CryptoDB,FungiDB,MicrosporidiaDB,PiroplasmaDB,PlasmoDB,TriTrypDB,ToxoDB,UniDB"
+                  excludeProjects="%%projectsWithoutVariants%%"
                   processName="org.apidb.apicomplexa.wsfplugin.highspeedsnpsearch.FindGenesWithSnpCharsPlugin">
 
       <postCacheUpdateSql>
         <sql>
           <![CDATA[
-            ## set source_id
+            -- set source_id
             UPDATE ##WDK_CACHE_TABLE##
             SET source_id = (
               SELECT min(source_id)
@@ -2743,11 +2721,11 @@
       <postCacheUpdateSql excludeProjects="UniDB">
         <sql>
           <![CDATA[
-            ## insert missing transcripts of included genes
-            ## query-specific version
+            -- insert missing transcripts of included genes
+            -- query-specific version
             INSERT INTO ##WDK_CACHE_TABLE##
               ( wdk_instance_id, wdk_row_id, wdk_weight, source_id, gene_source_id, project_id, matched_result, cds_snp_density
-              , ngs_dn_ds_ratio, ngs_num_synonymous, ngs_num_non_synonymous, num_noncoding, num_nonsense, ngs_total_snps)
+              , span_snp_density, ngs_dn_ds_ratio, ngs_num_synonymous, ngs_num_non_synonymous, num_noncoding, num_nonsense, ngs_total_snps)
             WITH matches AS (
               SELECT *
               FROM ##WDK_CACHE_TABLE##
@@ -2768,7 +2746,7 @@
               FROM matches
             )
             SELECT ##WDK_CACHE_INSTANCE_ID##, row_number() OVER () + the_max, 0, mm.source_id, mm.gene_source_id, mm.project_id, 'Y'
-                 , wct.cds_snp_density, wct.ngs_dn_ds_ratio, wct.ngs_num_synonymous, wct.ngs_num_non_synonymous, wct.num_noncoding
+                 , wct.cds_snp_density, wct.span_snp_density, wct.ngs_dn_ds_ratio, wct.ngs_num_synonymous, wct.ngs_num_non_synonymous, wct.num_noncoding
                  , wct.num_nonsense, wct.ngs_total_snps
             FROM row_offset ro, mismatches mm, ##WDK_CACHE_TABLE## wct
             WHERE mm.gene_source_id = wct.gene_source_id;
@@ -2778,10 +2756,10 @@
       <postCacheUpdateSql includeProjects="UniDB">
         <sql>
           <![CDATA[
-            ## insert missing transcripts of included genes
-            ## query-specific version
+            -- insert missing transcripts of included genes
+            -- query-specific version
             INSERT INTO ##WDK_CACHE_TABLE## 
-            ( wdk_instance_id, wdk_row_id, wdk_weight, source_id, gene_source_id, matched_result, cds_snp_density, ngs_dn_ds_ratio
+            ( wdk_instance_id, wdk_row_id, wdk_weight, source_id, gene_source_id, matched_result, cds_snp_density, span_snp_density, ngs_dn_ds_ratio
             , ngs_num_synonymous, ngs_num_non_synonymous, num_noncoding, num_nonsense, ngs_total_snps)
             WITH matches AS (
               SELECT *
@@ -2803,37 +2781,54 @@
               FROM matches
             )
             SELECT ##WDK_CACHE_INSTANCE_ID##, row_number() OVER () + the_max, 0, mm.source_id, mm.gene_source_id, 'Y', wct.cds_snp_density
-                 , wct.ngs_dn_ds_ratio, wct.ngs_num_synonymous, wct.ngs_num_non_synonymous, wct.num_noncoding, wct.num_nonsense
+                 , wct.span_snp_density, wct.ngs_dn_ds_ratio, wct.ngs_num_synonymous, wct.ngs_num_non_synonymous, wct.num_noncoding, wct.num_nonsense
                  , wct.ngs_total_snps
             FROM row_offset ro, mismatches mm, ##WDK_CACHE_TABLE## wct
             WHERE mm.gene_source_id = wct.gene_source_id
           ]]>
         </sql>
       </postCacheUpdateSql>
-      <testParamValues includeProjects="CryptoDB">
-        <paramValue name="ngsSnp_strain_meta">IowaII</paramValue>
-      </testParamValues>
-      <testParamValues includeProjects="ToxoDB">
-        <paramValue name="ngsSnp_strain_meta">GT1</paramValue>
-      </testParamValues>
-      <testParamValues includeProjects="TriTrypDB">
-        <paramValue name="ngsSnp_strain_meta">Tb-927</paramValue>
-      </testParamValues>
-        <paramRef ref="organismParams.organismSinglePick" displayType="treeBox" queryRef="organismVQ.withNgsSNPsTree" quote="false" noTranslation="true">
-        <help>The organism you choose will determine the strains/isolates from which you can identify SNPs.</help>
-      </paramRef>
+      <!-- The same override the four working variation searches use (variationQueries.xml
+           lines 44, 87, 127, 170). The original named organismVQ.withNgsSNPsTree, which
+           reads apidbtuning.snpstrains - a table that does not exist in this build.
 
-      <paramRef ref="snpParams.ngsSnp_strain_meta" prompt="Set of Samples">
-        <help>SNPs are defined here as sequence differences between the selected strains. If you want to include
-          sequence differences between the selected strains and the reference genome, then also include the reference
-          strain in your search.
+           The override is required, not cosmetic. Plain organismSinglePick falls back to
+           organismVQ.withGenes, i.e. every annotated organism in the project. Choosing one
+           with no dnaseq study makes variantParams.eda_sample_table_suffix return zero
+           rows, so the samples filter has nothing to render and the search breaks rather
+           than returning an empty result. withVariantsGenesTree restricts to organisms
+           having an isolates/Dna_Seq datasource AND an annotated genome - this search
+           returns genes, so both are preconditions (organismParams.xml).
+
+           default is equally required: organismSinglePick's own default is
+           %%primaryOrthoOrganism%%, which a narrowed vocabulary need not contain. Where it
+           does not, WDK rejects it as a non-term and this search answers 500 at page load
+           with nothing wrong at build time - live on microsporidiadb.org, whose primary
+           organism (E. cuniculi GB-M1) has no dnaseq isolates. See primaryVariantOrganism
+           in apiCommonModel.xml. -->
+      <paramRef ref="organismParams.organismSinglePick" prompt="Organism"
+                displayType="treeBox" quote="false" noTranslation="true"
+                default="%%primaryVariantOrganism%%"
+                queryRef="organismVQ.withVariantsGenesTree">
+        <help>The organism you choose will determine the samples from which you can identify SNPs.</help>
+      </paramRef>
+      <paramRef ref="variantParams.eda_sample_table_suffix"/>
+
+      <!-- variation_sample_meta is a CONTRACT with the Java plugin, not a preference:
+           FindGenesWithSnpCharsPlugin extends FindPolymorphismsPlugin and therefore
+           inherits getStrainFilterParamName() returning exactly this string. A mismatch
+           fails at run time, not at build time. -->
+      <paramRef ref="variantParams.variation_sample_meta" prompt="Set of Samples">
+        <help>SNPs are defined here as sequence differences between the selected samples. If you want to include
+          sequence differences between the selected samples and the reference genome, then also include the reference
+          sample in your search.
         </help>
       </paramRef>
-      <paramRef ref="snpParams.WebServicesPath"/>
-      <paramRef ref="snpParams.ReadFrequencyPercent"/>
+      <paramRef ref="variantParams.WebServicesPath"/>
+      <paramRef ref="variantParams.ReadFrequencyPercent"/>
 
-      <paramRef ref="snpParams.MinPercentMinorAlleles"/>
-      <paramRef ref="snpParams.MinPercentIsolateCalls"/>
+      <paramRef ref="variantParams.MinPercentMinorAlleles"/>
+      <paramRef ref="variantParams.MinPercentIsolateCalls"/>
       <paramRef ref="geneParams.snp_class"/>
       <paramRef ref="geneParams.occurrences_lower"/>
       <paramRef ref="geneParams.occurrences_upper"/>
@@ -2846,6 +2841,7 @@
       <wsColumn name="project_id"/>
       <wsColumn name="matched_result" width="1" wsName="matched_result"/>
       <wsColumn name="cds_snp_density" columnType="float"/>
+      <wsColumn name="span_snp_density" columnType="float"/>
       <wsColumn name="ngs_dn_ds_ratio" columnType="float"/>
       <wsColumn name="ngs_num_synonymous" columnType="number"/>
       <wsColumn name="ngs_num_non_synonymous" columnType="number"/>
@@ -2853,7 +2849,6 @@
       <wsColumn name="num_nonsense" columnType="number"/>
       <wsColumn name="ngs_total_snps" columnType="number"/>
     </processQuery>
--->
 
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
     <!-- SecondaryStructure -->
@@ -3772,7 +3767,7 @@
             , fin.max_FC_product
             , $$antisense_floor$$ AS antisense_floor
             , round(($$antisense_direction$$ * log(2, CASE WHEN ($$antisense_fold_change$$ = 0) THEN 0.0001 ELSE $$antisense_fold_change$$ END))::numeric, 1) AS antisense_fold_change
-            , round(($$sense_direction$$ * log(2, CASE WHEN ($$antisense_fold_change$$ = 0) THEN 0.0001 ELSE $$antisense_fold_change$$ END))::numeric, 1) AS sense_fold_change
+            , round(($$sense_direction$$ * log(2, CASE WHEN ($$sense_fold_change$$ = 0) THEN 0.0001 ELSE $$sense_fold_change$$ END))::numeric, 1) AS sense_fold_change
           FROM
             apidbtuning.TranscriptAttributes ga
             , (
@@ -3815,6 +3810,8 @@
 	  ]]>
       </sql>
     </sqlQuery>
+
+    <!-- TEMPLATE_ANCHOR rnaSeqSenseAntisenseQueryHehlToxo -->
 
 
     <sqlQuery name="GenesByUserDatasetRnaSeq" >
@@ -4197,166 +4194,6 @@
               '$$regulated_dir_immune_response$$' = 'increased' AND linear_avg_comp > linear_avg_ref
               OR '$$regulated_dir_immune_response$$' = 'decreased' AND linear_avg_ref > linear_avg_comp
             )
-        ]]>
-      </sql>
-
-    </sqlQuery>
-
-
-    <sqlQuery name="GenesByLofflerNaturalInfectionWithMetaDataWiz" includeProjects="PlasmoDB,UniDB"
-              isCacheable="true" doNotTest="true">
-
-      <!-- <paramRef ref="geneParams.profileset_generic_all" quote="false" multiPick="true"/>  -->
-
-      <paramRef ref="geneParams.ref_samples_filter_metadata_loffler_wiz"
-                groupRef="geneParamGroupSet.reference_samples"/>
-      <paramRef ref="geneParams.regulated_dir_immune_response" groupRef="geneParamGroupSet.direction"/>
-
-      <paramRef ref="geneParams.comp_samples_filter_metadata_loffler_wiz"
-                groupRef="geneParamGroupSet.comparison_samples"/>
-
-      <paramRef ref="geneParams.p_value" groupRef="geneParamGroupSet.significance" default="0.05"/>
-
-      <column name="project_id"/>
-      <column name="source_id"/>
-      <column name="gene_source_id"/>
-      <column name="matched_result"/>
-
-      <!--  <column name="difference"/> -->
-      <column name="p_value" sortingColumn="sorting_p_value"/>
-      <column name="sorting_p_value"/>
-      <column name="avg_group_one"/>
-      <column name="avg_group_two"/>
-
-      <sqlParamValue includeProjects="PlasmoDB,UniDB" name="isLogged">0</sqlParamValue>
-      <sqlParamValue includeProjects="PlasmoDB,UniDB" name="lowerBound">0.0001</sqlParamValue>
-      <sqlParamValue includeProjects="PlasmoDB,UniDB" name="function">'arcsinh'</sqlParamValue>
-
-      <sql>
-        <![CDATA[
-            select ta.source_id, ta.gene_source_id, ta.project_id, 'Y' as matched_result,
-                 round(case when (linear_avg_comp / linear_avg_ref) >= 1 then (linear_avg_comp / linear_avg_ref)
-                            else (-1 / (linear_avg_comp / linear_avg_ref)) end, 6) as difference,
-		 round(case when lower(&&function&&) = 'arcsinh' then apidb.arcsinh(linear_avg_comp)
-                            when lower(&&function&&) = 'log2' then log(2, linear_avg_comp)
-                            when lower(&&function&&) = 'linear' then linear_avg_comp
-                            else linear_avg_comp end, 6) as avg_group_one,     
-                 round(case when lower(&&function&&) = 'arcsinh' then apidb.arcsinh(linear_avg_ref)                 
-                            when lower(&&function&&) = 'log2' then log(2, linear_avg_ref)
-                            when lower(&&function&&) = 'linear' then linear_avg_ref
-                            else linear_avg_ref end, 6) as avg_group_two,
-                 to_char( p_value, '9.99EEEE') as p_value,
-                 p_value sorting_p_value
-          from apidbtuning.TranscriptAttributes ta,
-               (select na_feature_id,
-                       round(avg(CASE source_set WHEN 'ref' THEN linear_value ELSE NULL END), 3) linear_avg_ref,
-                       round(avg(CASE source_set WHEN 'comp' THEN linear_value ELSE NULL END), 3) linear_avg_comp,
-                       stats_t_test_indepu(source_set, linear_value) p_value
-                from (  select na_feature_id,
-		               avg(case when lower(&&function&&) = 'arcsinh' then apidb.arcsinh_to_linear(value)
-			                when lower(&&function&&) = 'log2' then power(2, value)
-					when lower(&&function&&) = 'linear' then value
-					else value end) as linear_value,
-			       'ref' as source_set
-                        from results.NaFeatureHostResponse nfhr --, study.ProtocolAppNode pan
-			where nfhr.protocol_app_node_id in ($$ref_samples_filter_metadata_loffler_wiz$$)
-                        group by na_feature_id, nfhr.protocol_app_node_id
-                      union
-                        select na_feature_id,
-		               avg(case when lower(&&function&&) = 'arcsinh' then apidb.arcsinh_to_linear(value)
-			                when lower(&&function&&) = 'log2' then power(2, value)
-					when lower(&&function&&) = 'linear' then value
-					else value end) as linear_value,
-			       'comp' as source_set
-                        from results.NaFeatureHostResponse nfhr --, study.ProtocolAppNode pan
-			where nfhr.protocol_app_node_id in ($$comp_samples_filter_metadata_loffler_wiz$$)
-                        group by na_feature_id, nfhr.protocol_app_node_id
-                     )
-                group by na_feature_id) one
-          where one.na_feature_id = ta.gene_na_feature_id
-            and p_value <= $$p_value$$
-            and ('$$regulated_dir_immune_response$$' = 'increased' and linear_avg_comp > linear_avg_ref
-                 or 
-                 '$$regulated_dir_immune_response$$' = 'decreased' and linear_avg_ref > linear_avg_comp)
-        ]]>
-      </sql>
-    </sqlQuery>
-
-
-    <sqlQuery name="GenesByLofflerNaturalInfectionWithMetaData" includeProjects="PlasmoDB,UniDB"
-              isCacheable="true" doNotTest="true">
-
-      <!--
-            <paramRef ref="geneParams.profileset_generic_all" quote="false" multiPick="true"/>
-        -->
-
-      <paramRef ref="geneParams.ref_samples_filter_metadata_loffler"/>
-      <paramRef ref="geneParams.comp_samples_filter_metadata_loffler"/>
-
-      <paramRef ref="geneParams.regulated_dir_immune_response" quote="false"/>
-      <paramRef ref="geneParams.p_value" default="0.05"/>
-
-      <column name="project_id"/>
-      <column name="source_id"/>
-      <column name="gene_source_id"/>
-      <column name="matched_result"/>
-
-      <!--  <column name="difference"/> -->
-      <column name="p_value" sortingColumn="sorting_p_value"/>
-      <column name="sorting_p_value"/>
-      <column name="avg_group_one"/>
-      <column name="avg_group_two"/>
-
-      <sqlParamValue includeProjects="PlasmoDB,UniDB" name="isLogged">0</sqlParamValue>
-      <sqlParamValue includeProjects="PlasmoDB,UniDB" name="lowerBound">0.0001</sqlParamValue>
-      <sqlParamValue includeProjects="PlasmoDB,UniDB" name="function">'arcsinh'</sqlParamValue>
-
-      <sql>
-        <![CDATA[
-             select ta.source_id, ta.gene_source_id, ta.project_id, 'Y' as matched_result,
-                 round(case when (linear_avg_comp / linear_avg_ref) >= 1 then (linear_avg_comp / linear_avg_ref)
-                            else (-1 / (linear_avg_comp / linear_avg_ref)) end, 6) as difference,
-		 round(case when lower(&&function&&) = 'arcsinh' then apidb.arcsinh(linear_avg_comp)
-                            when lower(&&function&&) = 'log2' then log(2, linear_avg_comp)
-                            when lower(&&function&&) = 'linear' then linear_avg_comp
-                            else linear_avg_comp end, 6) as avg_group_one,     
-                 round(case when lower(&&function&&) = 'arcsinh' then apidb.arcsinh(linear_avg_ref)                 
-                            when lower(&&function&&) = 'log2' then log(2, linear_avg_ref)
-                            when lower(&&function&&) = 'linear' then linear_avg_ref
-                            else linear_avg_ref end, 6) as avg_group_two,
-                 to_char( p_value, '9.99EEEE') as p_value,
-                 p_value sorting_p_value
-          from apidbtuning.TranscriptAttributes ta,
-               (select na_feature_id,
-                       round(avg(CASE source_set WHEN 'ref' THEN linear_value ELSE NULL END), 3) linear_avg_ref,
-                       round(avg(CASE source_set WHEN 'comp' THEN linear_value ELSE NULL END), 3) linear_avg_comp,
-                       stats_t_test_indepu(source_set, linear_value) p_value
-                from (  select na_feature_id,
-		               avg(case when lower(&&function&&) = 'arcsinh' then apidb.arcsinh_to_linear(value)
-			                when lower(&&function&&) = 'log2' then power(2, value)
-					when lower(&&function&&) = 'linear' then value
-					else value end) as linear_value,
-			       'ref' as source_set
-                        from results.NaFeatureHostResponse nfhr --, study.ProtocolAppNode pan
-			where nfhr.protocol_app_node_id in ($$ref_samples_filter_metadata_loffler$$)
-                        group by na_feature_id, nfhr.protocol_app_node_id
-                      union
-                        select na_feature_id,
-		               avg(case when lower(&&function&&) = 'arcsinh' then apidb.arcsinh_to_linear(value)
-			                when lower(&&function&&) = 'log2' then power(2, value)
-					when lower(&&function&&) = 'linear' then value
-					else value end) as linear_value,
-			       'comp' as source_set
-                        from results.NaFeatureHostResponse nfhr --, study.ProtocolAppNode pan
-			where nfhr.protocol_app_node_id in ($$comp_samples_filter_metadata_loffler$$)
-                        group by na_feature_id, nfhr.protocol_app_node_id
-                     )
-                group by na_feature_id) one
-          where one.na_feature_id = ta.gene_na_feature_id
-            and p_value <= $$p_value$$
-            and ('$$regulated_dir_immune_response$$' = 'increased' and linear_avg_comp > linear_avg_ref
-                 or 
-                 '$$regulated_dir_immune_response$$' = 'decreased' and linear_avg_ref > linear_avg_comp)
         ]]>
       </sql>
 
@@ -4933,7 +4770,7 @@
 
 
     <sqlQuery name="GenesByTelomereProximity"
-              includeProjects="CryptoDB,FungiDB,GiardiaDB,HostDB,MicrosporidiaDB,PiroplasmaDB,PlasmoDB,ToxoDB,TriTrypDB,VectorBase,UniDB">
+              includeProjects="CryptoDB,FungiDB,GiardiaDB,HostDB,MicrosporidiaDB,PiroplasmaDB,PlasmoDB,ToxoDB,TriTrypDB,VectorBase,UniDB,HelminthDB">
       <paramRef ref="organismParams.organismSinglePick" queryRef="organismVQ.withChromosomes" displayType="select"
                 quote="true">
         <help>Select the organism you wish to query against.</help>
@@ -4969,7 +4806,7 @@
     <!-- GenesByNonnuclearGenomicRegion -->
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
 
-    <sqlQuery name="GenesByNonnuclearGenomicRegion" includeProjects="AmoebaDB,PlasmoDB,ToxoDB,FungiDB,HostDB,PiroplasmaDB,VectorBase,UniDB"  >
+    <sqlQuery name="GenesByNonnuclearGenomicRegion" includeProjects="AmoebaDB,PlasmoDB,ToxoDB,FungiDB,HostDB,PiroplasmaDB,VectorBase,HelminthDB,UniDB"  >
       <paramRef ref="organismParams.org_with_nonnuclear_genes"/>
       <paramRef ref="geneParams.nonnuclear_sequence"/>
       <paramRef ref="sharedParams.start_point"/>
@@ -5088,6 +4925,7 @@
       <paramRef ref="geneParams.splice_site_sample_two"/>
       <paramRef ref="geneParams.percent_diff"/>
       <paramRef ref="geneParams.min_norm_count"/>
+      <paramRef ref="organismParams.organismAbbrev"/>
       <column name="project_id"/>
       <column name="source_id"/>
       <column name="gene_source_id"/>
@@ -5102,77 +4940,80 @@
       <column name="two_dist_to_first_atg"/>
       <sql>
         <![CDATA[
+          -- The webready _p tables are partitioned by org_abbrev; filtering all three on
+          -- $$organismAbbrev$$ (set per-dataset from the template's ${organismAbbrev})
+          -- prunes to one partition instead of scanning 800+.
+          --
+          -- Both CTEs are MATERIALIZED deliberately. A CTE referenced once is inlined by
+          -- Postgres, which flattens the one/two pairing into a cross product joined by
+          -- filter: 35M rows generated and discarded, 6.5 minutes on tbruTREU927 versus
+          -- 0.6s materialized.
           WITH loc_counts AS (
             SELECT g.source_id
-             , f.protocol_app_node_id
-             , f.na_sequence_id
-             , f.segment_start AS location
-             , sum(f.count_per_million) AS sum_cpm
-            FROM
-             apidb.splicesitegenes g
-             , apidb.splicesitefeature f
-            WHERE g.splice_site_feature_id = f.splice_site_feature_id
-            GROUP BY f.segment_start, f.na_sequence_id, f.protocol_app_node_id, g.source_id
-          ) , stats AS (
-            SELECT source_id
-              , protocol_app_node_id
-              , max(sum_cpm) AS max_cpm
-              , round(max(sum_cpm) / sum(sum_cpm), 2) * 100 AS pct_max
-            FROM loc_counts
-            GROUP BY source_id, protocol_app_node_id
-          ) , gene_loc_stats AS (
-            SELECT this.*, stats.pct_max
-            FROM (
-               SELECT g.source_id
+                 , f.protocol_app_node_id
                  , f.na_sequence_id
                  , f.segment_start AS location
                  , sum(f.count_per_million) AS sum_cpm
-                 , f.protocol_app_node_id
-               FROM
-                 apidb.splicesitegenes g
-                 , apidb.splicesitefeature f
-               WHERE g.splice_site_feature_id = f.splice_site_feature_id
-               GROUP BY g.source_id, f.segment_start, f.protocol_app_node_id, f.na_sequence_id
-             ) this
-             , stats
-            WHERE this.sum_cpm = stats.max_cpm
-              AND this.source_id = stats.source_id
-              AND this.protocol_app_node_id = stats.protocol_app_node_id
+            FROM apidb.splicesitegenes g
+            JOIN apidb.splicesitefeature f
+              ON g.splice_site_feature_id = f.splice_site_feature_id
+            WHERE f.protocol_app_node_id IN ($$splice_site_sample_one$$, $$splice_site_sample_two$$)
+            GROUP BY g.source_id, f.protocol_app_node_id, f.na_sequence_id, f.segment_start
+          ) , gene_loc_pct AS (
+            -- One window pass yields both the percentile and the max flag; comparing
+            -- sum_cpm to a max from the SAME pass keeps the float comparison exact.
+            SELECT source_id
+                 , protocol_app_node_id
+                 , na_sequence_id
+                 , location
+                 , sum_cpm
+                 , round((max(sum_cpm) OVER w / sum(sum_cpm) OVER w)::numeric, 2) * 100 AS pct_max
+                 , sum_cpm = max(sum_cpm) OVER w AS is_max
+            FROM loc_counts
+            WINDOW w AS (PARTITION BY source_id, protocol_app_node_id)
+          ) , gene_loc_stats AS MATERIALIZED (
+            SELECT source_id, protocol_app_node_id, na_sequence_id, location, sum_cpm
+            FROM gene_loc_pct
+            WHERE is_max
+              AND pct_max > $$percent_diff$$
+              AND sum_cpm > $$min_norm_count$$
+          ) , pairs AS MATERIALIZED (
+            SELECT one.source_id
+                 , one.na_sequence_id AS one_na_sequence_id, one.location AS one_location
+                 , two.na_sequence_id AS two_na_sequence_id, two.location AS two_location
+            FROM gene_loc_stats one
+            JOIN gene_loc_stats two
+              ON two.source_id = one.source_id
+             AND two.location != one.location
+             AND two.protocol_app_node_id = $$splice_site_sample_two$$
+            WHERE one.protocol_app_node_id = $$splice_site_sample_one$$
           )
-             -- MAIN START
-select distinct ta.gene_source_id
+          SELECT DISTINCT ta.gene_source_id
             , ta.source_id
             , ta.project_id
             , 'Y' AS matched_result
-            , one.location AS one_loc
+            , p.one_location AS one_loc
             , t1.transcript_source_id AS one_transcript_id
             , t1.dist_to_cds AS one_dist_to_cds
             , t1.dist_to_first_atg AS one_dist_to_first_atg
-            , two.location AS two_loc
+            , p.two_location AS two_loc
             , t2.transcript_source_id AS two_transcript_id
             , t2.dist_to_cds AS two_dist_to_cds
             , t2.dist_to_first_atg AS two_dist_to_first_atg
-          FROM
-            gene_loc_stats one
-            , gene_loc_stats two
-            , webready.SpliceSiteTranscript_ps t1
-            , webready.SpliceSiteTranscript_ps t2
-            , apidbtuning.TranscriptAttributes ta
-          WHERE one.source_id = two.source_id
-            AND one.protocol_app_node_id = $$splice_site_sample_one$$
-            AND two.protocol_app_node_id = $$splice_site_sample_two$$
-            AND one.pct_max > $$percent_diff$$
-            AND two.pct_max > $$percent_diff$$
-            AND one.sum_cpm > $$min_norm_count$$
-            AND two.sum_cpm > $$min_norm_count$$
-            AND one.location != two.location
-            AND one.na_sequence_id = t1.na_sequence_id
-            AND one.location = t1.location
-            AND two.na_sequence_id = t2.na_sequence_id
-            AND two.location = t2.location
-            AND t1.type = 'Splice Site'
-            AND t2.type = 'Splice Site'
-            AND ta.gene_source_id = one.source_id
+          FROM pairs p
+          JOIN webready.SpliceSiteTranscript_p t1
+            ON t1.na_sequence_id = p.one_na_sequence_id
+           AND t1.location = p.one_location
+           AND t1.type = 'Splice Site'
+           AND t1.org_abbrev = $$organismAbbrev$$
+          JOIN webready.SpliceSiteTranscript_p t2
+            ON t2.na_sequence_id = p.two_na_sequence_id
+           AND t2.location = p.two_location
+           AND t2.type = 'Splice Site'
+           AND t2.org_abbrev = $$organismAbbrev$$
+          JOIN webready.TranscriptAttributes_p ta
+            ON ta.gene_source_id = p.source_id
+           AND ta.org_abbrev = $$organismAbbrev$$
         ]]>
       </sql>
     </sqlQuery>
@@ -5232,9 +5073,9 @@ select distinct ta.gene_source_id
         <![CDATA[
           SELECT ta.source_id, gene_source_id
             ,'Y' as matched_result, ta.project_id
-            , round(nfe.VALUE, 2) AS gvalue
-            , CASE WHEN (nfe.categorical_value = 2) THEN 'High'
-                   WHEN (nfe.categorical_value = 1) THEN 'Medium'
+            , round((nfe.VALUE)::numeric, 2) AS gvalue
+            , CASE WHEN (nfe.categorical_value = '2') THEN 'High'
+                   WHEN (nfe.categorical_value = '1') THEN 'Medium'
                    ELSE 'Low' END AS confidence
           FROM results.nafeatureexpression nfe
              , apidbtuning.TranscriptAttributes ta
@@ -5465,9 +5306,29 @@ select distinct ta.gene_source_id
       </sql>
     </sqlQuery>
 
-    <sqlQuery name="GenesByCopyNumber" includeProjects="AmoebaDB,CryptoDB,PlasmoDB,ToxoDB,TriTrypDB,FungiDB,UniDB">
-      <paramRef ref="organismParams.organismSinglePickCnv"/> <!-- queryRef="organismVQ.CNV"/ -->
-      <paramRef ref="sharedParams.CNV_strain"/>
+    <sqlQuery name="GenesByCopyNumber" includeProjects="AmoebaDB,CryptoDB,PlasmoDB,ToxoDB,TriTrypDB,FungiDB,PiroplasmaDB,UniDB">
+      <!-- organismSinglePick with a vocabulary override, NOT a new param:
+           variantParams.eda_sample_table_suffix and cnv_sample_meta both declare
+           dependedParamRef on organismSinglePick and interpolate $$organismSinglePick$$.
+           A different organism param would leave that chain dangling, and the samples
+           filter would silently stop being scoped by organism. -->
+      <!-- quote="false" here pairs with the SINGLE QUOTES written around
+           $$organismSinglePick$$ in the SQL below. One of the two must supply the quotes
+           and only one may: this param's vocab query VariantVQ.EdaSampleTableSuffix also
+           hand-quotes it, and the quote attribute on THIS paramRef governs the
+           substitution into that vocab query as well as into the SQL below. So
+           quote="true" doubles the quotes in the vocab query (''Plasmodium vivax P01'' -
+           a 500 from the searches service) while quote="false" with a bare $$...$$ here
+           leaves the value unquoted when the search RUNS (syntax error at or near
+           "falciparum"). Both failures are runtime-only; neither shows at build time.
+           Hand-quoting is safe ONLY because every use below is a single-valued
+           "= $$organismSinglePick$$". Do not copy this into an IN clause: WDK quotes
+           each element of a multi-valued list itself, and a hand-written pair of quotes
+           around the whole list is not the same string. -->
+      <paramRef ref="organismParams.organismSinglePick" queryRef="organismVQ.CNVGene"
+                quote="false" noTranslation="true"/>
+      <paramRef ref="variantParams.eda_sample_table_suffix"/>
+      <paramRef ref="variantParams.cnv_sample_meta"/>
       <paramRef ref="geneParams.medianOrIndividual"/>
       <paramRef ref="geneParams.CNV_type"/>
       <paramRef ref="geneParams.operator" quote="false"/>
@@ -5493,26 +5354,28 @@ select distinct ta.gene_source_id
             SELECT DISTINCT g.project_id
               , g.source_id
               , g.gene_source_id
-              , g.strain
+              , g.eda_sample_stable_id AS strain
               , g.raw_estimate
               , g.ref_cn
               , g.haploid_number
               , c.ploidy
               , g.chromosome
-            FROM webready.GeneCopyNumbers_p g
-             , webready.ChrCopyNumbers_p c
-            WHERE c.output_pan_id IN ($$CNV_strain$$)
-              AND g.input_pan_id = c.input_pan_id
+            FROM apidbtuning.GeneCopyNumbers g
+             , apidbtuning.ChrCopyNumbers c
+            WHERE c.eda_sample_stable_id IN ($$cnv_sample_meta$$)
+              AND g.eda_sample_stable_id = c.eda_sample_stable_id
               AND g.na_sequence_id = c.na_sequence_id
-              AND g.org_abbrev = $$organismSinglePickCnv$$ 
-              AND c.org_abbrev = $$organismSinglePickCnv$$ 
+              AND g.organism = '$$organismSinglePick$$'
+              AND c.organism = '$$organismSinglePick$$'
           )
           , medians AS (
             SELECT s.gene_source_id
-              , median (s.ploidy) AS median_ploidy
-              , median (s.raw_estimate) AS median_raw
-              , median (s.haploid_number) AS median_haploid
-              , median (s.ploidy * s.haploid_number) AS median_gene_dose
+              -- percentile_cont, not Oracle's median(): median() does not exist in
+              -- Postgres. The sibling hit_medians CTE below already uses this form.
+              , percentile_cont(0.5) WITHIN GROUP (ORDER BY s.ploidy) AS median_ploidy
+              , percentile_cont(0.5) WITHIN GROUP (ORDER BY s.raw_estimate) AS median_raw
+              , percentile_cont(0.5) WITHIN GROUP (ORDER BY s.haploid_number) AS median_haploid
+              , percentile_cont(0.5) WITHIN GROUP (ORDER BY s.ploidy * s.haploid_number) AS median_gene_dose
             FROM bySample s
             GROUP BY s.gene_source_id
           )
@@ -5564,9 +5427,29 @@ select distinct ta.gene_source_id
     </sqlQuery>
 
     <sqlQuery name="GenesByCopyNumberComparison"
-              includeProjects="AmoebaDB,CryptoDB,PlasmoDB,ToxoDB,TriTrypDB,FungiDB,UniDB">
-      <paramRef ref="organismParams.organismSinglePickCnv"/> <!-- queryRef="organismVQ.CNV"/ -->
-      <paramRef ref="sharedParams.CNV_strain"/>
+              includeProjects="AmoebaDB,CryptoDB,PlasmoDB,ToxoDB,TriTrypDB,FungiDB,PiroplasmaDB,UniDB">
+      <!-- organismSinglePick with a vocabulary override, NOT a new param:
+           variantParams.eda_sample_table_suffix and cnv_sample_meta both declare
+           dependedParamRef on organismSinglePick and interpolate $$organismSinglePick$$.
+           A different organism param would leave that chain dangling, and the samples
+           filter would silently stop being scoped by organism. -->
+      <!-- quote="false" here pairs with the SINGLE QUOTES written around
+           $$organismSinglePick$$ in the SQL below. One of the two must supply the quotes
+           and only one may: this param's vocab query VariantVQ.EdaSampleTableSuffix also
+           hand-quotes it, and the quote attribute on THIS paramRef governs the
+           substitution into that vocab query as well as into the SQL below. So
+           quote="true" doubles the quotes in the vocab query (''Plasmodium vivax P01'' -
+           a 500 from the searches service) while quote="false" with a bare $$...$$ here
+           leaves the value unquoted when the search RUNS (syntax error at or near
+           "falciparum"). Both failures are runtime-only; neither shows at build time.
+           Hand-quoting is safe ONLY because every use below is a single-valued
+           "= $$organismSinglePick$$". Do not copy this into an IN clause: WDK quotes
+           each element of a multi-valued list itself, and a hand-written pair of quotes
+           around the whole list is not the same string. -->
+      <paramRef ref="organismParams.organismSinglePick" queryRef="organismVQ.CNVGene"
+                quote="false" noTranslation="true"/>
+      <paramRef ref="variantParams.eda_sample_table_suffix"/>
+      <paramRef ref="variantParams.cnv_sample_meta"/>
       <paramRef ref="geneParams.medianOrIndividual"/>
       <paramRef ref="geneParams.comparisonOperator" quote="false"/>
       <column name="project_id"/>
@@ -5590,25 +5473,27 @@ select distinct ta.gene_source_id
             SELECT DISTINCT g.project_id
               , g.source_id
               , g.gene_source_id
-              , g.strain
+              , g.eda_sample_stable_id AS strain
               , g.raw_estimate
               , g.ref_cn
               , g.haploid_number
               , c.ploidy
               , g.chromosome
-            FROM webready.GeneCopyNumbers_p g
-              , webready.ChrCopyNumbers_p c
-            WHERE c.output_pan_id IN ($$CNV_strain$$)
-              AND g.input_pan_id = c.input_pan_id
+            FROM apidbtuning.GeneCopyNumbers g
+              , apidbtuning.ChrCopyNumbers c
+            WHERE c.eda_sample_stable_id IN ($$cnv_sample_meta$$)
+              AND g.eda_sample_stable_id = c.eda_sample_stable_id
               AND g.na_sequence_id = c.na_sequence_id
-              AND g.org_abbrev = $$organismSinglePickCnv$$ 
-              AND c.org_abbrev = $$organismSinglePickCnv$$ 
+              AND g.organism = '$$organismSinglePick$$'
+              AND c.organism = '$$organismSinglePick$$'
           ) , medians AS (
             SELECT s.gene_source_id
-              , median (s.ploidy) AS median_ploidy
-              , median (s.raw_estimate) AS median_raw
-              , median (s.haploid_number) AS median_haploid
-              , median (s.ploidy * s.haploid_number) AS median_gene_dose
+              -- percentile_cont, not Oracle's median(): median() does not exist in
+              -- Postgres. The sibling hit_medians CTE below already uses this form.
+              , percentile_cont(0.5) WITHIN GROUP (ORDER BY s.ploidy) AS median_ploidy
+              , percentile_cont(0.5) WITHIN GROUP (ORDER BY s.raw_estimate) AS median_raw
+              , percentile_cont(0.5) WITHIN GROUP (ORDER BY s.haploid_number) AS median_haploid
+              , percentile_cont(0.5) WITHIN GROUP (ORDER BY s.ploidy * s.haploid_number) AS median_gene_dose
             FROM bySample s
             GROUP BY s.gene_source_id
           ) , hit_medians AS (
@@ -5673,13 +5558,15 @@ select distinct ta.gene_source_id
                  , ta.project_id, 'Y' as matched_result
                  , string_agg(ds.gene_source_id, ', ') AS input_id
                  , max(coefficient) as max_coeff, min(coefficient) as min_coeff
-          FROM  apidbtuning.TranscriptAttributes ta, Apidb.FungiCoexpression c,
-                ($$ds_gene_ids$$) ds, apidbtuning.GeneId gi
-  WHERE  gi.gene= ta.gene_source_id
-    AND ( ( c.gene_id = gi.id  AND  c.associated_gene_id = ds.gene_source_id )
-       OR ( c.gene_id = ds.gene_source_id  AND  c.associated_gene_id = gi.id ))
+          FROM  apidbtuning.TranscriptAttributes ta, apidb.genecoexpression c,
+                sres.externaldatabaserelease edr, sres.externaldatabase ed,
+                ($$ds_gene_ids$$) ds
+          WHERE  edr.external_database_release_id = c.external_database_release_id
+    AND  ed.external_database_id = edr.external_database_id
+    AND ( ( c.gene_id = ta.gene_source_id  AND  c.associated_gene_id = ds.gene_source_id )
+       OR ( c.gene_id = ds.gene_source_id  AND  c.associated_gene_id = ta.gene_source_id ))
             AND  c.coefficient $$coexp_correlation$$ $$coexp_value$$
-    AND  c.source=$$coexp_source$$
+    AND  ed.name=$$coexp_source$$
           GROUP BY ta.source_id, ta.gene_source_id, ta.project_id
         ]]>
       </sql>
@@ -5703,13 +5590,14 @@ select distinct ta.gene_source_id
                  ,ta.project_id, 'Y' as matched_result
                  , $$single_gene_id$$ AS input_id
                  , coefficient
-          FROM  apidbtuning.TranscriptAttributes ta, Apidb.FungiCoexpression c,
-                apidbtuning.GeneId gi
+          FROM  apidbtuning.TranscriptAttributes ta, apidb.genecoexpression c,
+                sres.externaldatabaserelease edr, sres.externaldatabase ed
           WHERE  c.gene_id = $$single_gene_id$$
-            AND  c.associated_gene_id = gi.id
-            AND  gi.gene= ta.gene_source_id
+            AND  c.associated_gene_id = ta.gene_source_id
+            AND  edr.external_database_release_id = c.external_database_release_id
+            AND  ed.external_database_id = edr.external_database_id
             AND  c.coefficient $$coexp_network_distance$$
-            AND  c.source='Benz'
+            AND  ed.name='ncraOR74A_Benz_Coexpression_geneCoexpression_RSRC'
         ]]>
       </sql>
     </sqlQuery>
@@ -5741,7 +5629,7 @@ select distinct ta.gene_source_id
     </sqlQuery>
 
 
-    <sqlQuery name="GenesBySingleCell" doNotTest="true" includeProjects="TriTrypDB,PlasmoDB,PiroplasmaDB,ToxoDB,CryptoDB,HostDB,UniDB">
+    <sqlQuery name="GenesBySingleCell" doNotTest="true" includeProjects="VectorBase,TriTrypDB,PlasmoDB,PiroplasmaDB,ToxoDB,CryptoDB,HostDB,UniDB">
       <paramRef ref="organismParams.organismsWithSingleCell"/>
       <paramRef ref="geneParams.singleCellDataset"/>
       <column name="project_id"/>
@@ -6002,7 +5890,7 @@ select distinct ta.gene_source_id
       <column name="wdk_weight"/>
       <sql>
         <![CDATA[
-        SELECT genes.project_id, genes.source_id as gene_source_id, ta.source_id, 'Y' as matched_result, genes.wdk_weight
+        SELECT ta.project_id, genes.source_id as gene_source_id, ta.source_id, 'Y' as matched_result, genes.wdk_weight
         FROM $$transcript_result$$ genes, apidbtuning.TranscriptAttributes ta
         WHERE genes.source_id = ta.gene_source_id
         ]]>
@@ -6014,7 +5902,7 @@ select distinct ta.gene_source_id
 <!-- UNCOMMENT WHEN SNPS are AVAILABLE 
   <querySet name="SnpAlignment" queryType="id" isCacheable="false" doNotTest="true">
     <sqlQuery name="SnpAlignmentForm"
-              includeProjects="AmoebaDB,CryptoDB,FungiDB,MicrosporidiaDB,PiroplasmaDB,PlasmoDB,TriTrypDB,ToxoDB,UniDB">
+              excludeProjects="%%projectsWithoutVariants%%">
       <paramRef ref="organismParams.organismSinglePick" visible="false" queryRef="organismVQ.withNgsSNPdatasets"/>
       <paramRef ref="snpParams.ngsSnp_strain_meta"/>
       <column name="project_id"/>

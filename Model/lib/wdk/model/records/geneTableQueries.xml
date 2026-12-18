@@ -60,7 +60,7 @@
       <paramValue name="project_id">HostDB</paramValue>
     </defaultTestParamValues>
 
-    <defaultTestParamValues includeProjects="FungiDB,SchistoDB,UniDB,VectorBase,InitDB">
+    <defaultTestParamValues includeProjects="FungiDB,HelminthDB,UniDB,VectorBase,InitDB">
       <paramValue name="source_id"></paramValue>
       <paramValue name="project_id"></paramValue>
     </defaultTestParamValues>
@@ -184,6 +184,13 @@
       </sql>
     </sqlQuery>
 
+    <processQuery name="SnpsByGene" processName="org.apidb.apicomplexa.wsfplugin.tablequeries.SnpsByGene">
+      <wsColumn name="source_id" width="255"/>
+      <wsColumn name="project_id" width="255"/>
+      <wsColumn name="a" width="255"/>
+      <wsColumn name="b" width="255"/>
+      <wsColumn name="c" width="255"/>
+    </processQuery>
 
 
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
@@ -213,6 +220,64 @@
           FROM webready.TranscriptAttributes_p
           where org_abbrev IN (%%PARTITION_KEYS%%)
           ORDER by source_id
+        ]]>
+      </sql>
+    </sqlQuery>
+
+    <!-- Transcript Details: one row per transcript with its CDS coordinates (exons for
+         non-coding transcripts), as in the legacy JBrowse gene popup. Shown in the JBrowse
+         gene popup (embed-record ?tables=) and on the gene page. -->
+    <sqlQuery name="TranscriptDetails">
+      <column name="source_id"/>
+      <column name="project_id"/>
+      <column name="transcript_id"/>
+      <column name="transcript_type"/>
+      <column name="five_prime_utr"/>
+      <column name="segments"/>
+      <column name="coordinates"/>
+      <column name="three_prime_utr"/>
+      <sql>
+        <![CDATA[
+          SELECT s.source_id
+               , '@PROJECT_ID@' AS project_id
+               , s.transcript_id
+               , CASE WHEN (s.transcript_type LIKE 'pseudogen%' OR s.gene_type LIKE 'pseudogen%' OR s.so_term_name LIKE 'pseudogen%') THEN 'pseudogenic_transcript'
+                      ELSE s.transcript_type END AS transcript_type
+               , (SELECT string_agg(CASE WHEN u.is_reversed = 1 THEN 'complement(' || u.end_max || '..' || u.start_min || ')'
+                                         ELSE u.start_min || '..' || u.end_max END,
+                                    '<br/>'
+                                    ORDER BY CASE WHEN u.is_reversed = 1 THEN -1 * u.start_min ELSE u.start_min END)
+                  FROM apidb.UTRLocation u
+                  WHERE u.parent_id = s.na_feature_id AND u.direction = 5) AS five_prime_utr
+               , s.kind || ' (' || count(*) || ')' AS segments
+               , string_agg(CASE WHEN s.is_reversed = 1 THEN 'complement(' || s.end_max || '..' || s.start_min || ')'
+                                 ELSE s.start_min || '..' || s.end_max END,
+                            '<br/>'
+                            ORDER BY CASE WHEN s.is_reversed = 1 THEN -1 * s.start_min ELSE s.start_min END) AS coordinates
+               , (SELECT string_agg(CASE WHEN u.is_reversed = 1 THEN 'complement(' || u.end_max || '..' || u.start_min || ')'
+                                         ELSE u.start_min || '..' || u.end_max END,
+                                    '<br/>'
+                                    ORDER BY CASE WHEN u.is_reversed = 1 THEN -1 * u.start_min ELSE u.start_min END)
+                  FROM apidb.UTRLocation u
+                  WHERE u.parent_id = s.na_feature_id AND u.direction = 3) AS three_prime_utr
+          FROM (
+            -- coding transcripts: their CDS segments
+            SELECT ta.gene_source_id AS source_id, ta.source_id AS transcript_id, ta.na_feature_id, ta.transcript_type, ta.gene_type, ta.so_term_name,
+                   'CDS' AS kind, c.start_min, c.end_max, c.is_reversed
+            FROM webready.TranscriptAttributes_p ta
+            JOIN apidb.CdsLocation c ON c.parent_id = ta.na_feature_id
+            WHERE ta.org_abbrev IN (%%PARTITION_KEYS%%)
+            UNION ALL
+            -- non-coding transcripts: their exons
+            SELECT ta.gene_source_id, ta.source_id, ta.na_feature_id, ta.transcript_type, ta.gene_type, ta.so_term_name,
+                   'Exons', e.start_min, e.end_max, e.is_reversed
+            FROM webready.TranscriptAttributes_p ta
+            JOIN apidb.ExonLocation e ON e.parent_id = ta.na_feature_id
+            WHERE ta.org_abbrev IN (%%PARTITION_KEYS%%)
+              AND NOT EXISTS (SELECT 1 FROM apidb.CdsLocation c WHERE c.parent_id = ta.na_feature_id)
+          ) s
+          GROUP BY s.source_id, s.transcript_id, s.na_feature_id, s.transcript_type, s.gene_type, s.so_term_name, s.kind
+          ORDER BY s.source_id, s.transcript_id
         ]]>
       </sql>
     </sqlQuery>
@@ -492,11 +557,17 @@
                 sres.taxonname tn,
                 apidbtuning.TaxonSpecies ts,
                 sres.taxonname sn,
+                -- reference-strain orthologs' data, plus the gene's own data (non-reference strains)
                 (select distinct rso.ref_source_id as profile_graph_id, p.dataset_name, rso.source_id
                  from webready.RefSynOrthologousGenes_p rso
                     , apidbtuning.Profile p
                  where p.source_id = rso.ref_source_id
 		 and rso.org_abbrev in (%%PARTITION_KEYS%%)
+                 union
+                 select p.source_id::text as profile_graph_id, p.dataset_name, p.source_id::text  -- text casts let the gene filter reach into the union
+                 from apidbtuning.Profile p, webready.GeneAttributes_p oga
+                 where p.source_id = oga.source_id
+                 and oga.org_abbrev in (%%PARTITION_KEYS%%)
 		) psgene,
                 (  SELECT '' as dataset, '' as module,
                      '' as x_axis, '' y_axis,  '' as is_graph_custom,
@@ -522,7 +593,8 @@
                 dds.category,dp.short_attribution,paralog_number
             ) g
           WHERE g.dataset = dpr.name
-          ORDER BY g.order_num
+          -- the gene's own datasets before its reference-strain ortholog's
+          ORDER BY CASE WHEN SPLIT_PART(g.graph_ids, ',', 1) = g.source_id THEN 0 ELSE 1 END, g.order_num
         ]]>
       </sql>
     </sqlQuery>
@@ -599,6 +671,11 @@
                     , apidbtuning.Profile p
                    where p.source_id = rso.ref_source_id
 		   and rso.org_abbrev in (%%PARTITION_KEYS%%)
+                   union
+                   select p.source_id::text as profile_graph_id, p.dataset_name, p.source_id::text  -- same mapping as ExpressionGraphs
+                   from apidbtuning.Profile p, webready.GeneAttributes_p oga
+                   where p.source_id = oga.source_id
+                   and oga.org_abbrev in (%%PARTITION_KEYS%%)
 		  ) psgene
                 , (
                 SELECT '' AS dataset
@@ -630,6 +707,8 @@
                 AND ga.org_abbrev IN (%%PARTITION_KEYS%%)
                 AND ts.org_abbrev IN (%%PARTITION_KEYS%%)
             ) g
+          -- the gene's own datasets before its reference-strain ortholog's
+          ORDER BY CASE WHEN SPLIT_PART(g.graph_ids, ',', 1) = g.source_id THEN 0 ELSE 1 END, g.order_num
         ]]>
       </sql>
     </sqlQuery>
@@ -742,10 +821,48 @@
 
 
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
-    <!-- UserDataset Graphs -->
+    <!-- UserDataset Graphs and Tables -->
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
 
-    <sqlQuery name="UserDatasetsTranscriptomicsGraphsDataTable" isCacheable="false" >
+      <sqlQuery name="UserDatasetsPhenotypeGraphsDataTable" isCacheable="false" >
+            <paramRef ref="InternalParams.user_id"/>
+            <column name="source_id"/>
+            <column name="project_id"/>
+            <column name="dataset_id"/>
+            <column name="dataset_name"/>
+            <column name="dataset_summary"/>
+            <column name="dataset_is_public"/>
+            <column name="dataset_creation_date"/>
+            <column name="variable_display_name"/> 
+            <column name="value"/>
+	    <sql>
+              <![CDATA[
+SELECT ga.source_id, ga.project_id, ud.dataset_id, ud.dataset_name,
+       ud.display_name as variable_display_name, ud.dataset_summary, ud.dataset_is_public, ud.dataset_creation_date,
+       coalesce(ud.string_value, coalesce(round(ud.number_value::numeric, 4)::text, ud.date_value::text)) AS value
+FROM webready.GeneAttributes_p ga,
+(select entity_instance_id, stable_id, display_name, data_type, string_value, number_value, date_value,
+        aud.user_dataset_id as dataset_id, aud.name as dataset_name, aud.summary as dataset_summary,
+        aud.is_public as dataset_is_public, aud.creation_date as dataset_creation_date
+     from @VDI_DATASETS_SCHEMA@.ud_attributevalue av,
+          @VDI_DATASETS_SCHEMA@.ud_attributegraph ag,
+          @VDI_CONTROL_SCHEMA@.availableUserDatasets aud
+     WHERE aud.user_id = $$user_id$$
+      and av.user_dataset_id = aud.user_dataset_id
+      and ag.user_dataset_id = aud.user_dataset_id
+      and ag.hidden is null
+      --and display_type = 'default'
+      and av.attribute_stable_id = ag.stable_id
+      and ag.stable_id != 'VEUPATHDB_GENE_ID' --we dont need the geneid in gene page
+    ) ud
+WHERE lower(ga.source_id) = lower(ud.entity_instance_id)
+  AND ga.org_abbrev IN (%%PARTITION_KEYS%%)
+ORDER BY dataset_name, ud.display_name
+        ]]>
+       </sql>
+      </sqlQuery>
+
+      <sqlQuery name="UserDatasetsTranscriptomicsGraphsDataTable" isCacheable="false" >
       <paramRef ref="InternalParams.user_id"/>
       <column name="source_id"/>
       <column name="project_id"/>
@@ -855,6 +972,33 @@
       </sql>
     </sqlQuery>
 
+    <!--
+    <sqlQuery name="UserDatasetsEdaPhenotype">
+            <paramRef ref="InternalParams.user_id"/>
+	    <column name="source_id" />
+            <column name="project_id" />
+	    <column name="dataset_id" />
+	    <column name="name" />
+	    <column name="summary" />
+	    <column name="is_public" />
+            <column name="creation_date"/>
+	    <sql>
+                   select  ga.source_id
+                           ,ga.project_id
+                           ,aud.user_dataset_id as dataset_id,aud.name,aud.summary,aud.is_public, aud.creation_date
+                 FROM apidbtuning.GeneAttributes ga
+                     ,@VDI_CONTROL_SCHEMA@.availableuserdatasets aud
+                 WHERE  aud.project_id = '@PROJECT_ID@'
+                   and aud.type = 'phenotype'
+                   and aud.user_id = $$user_id$$
+                   and (ga.project_id = '@PROJECT_ID@' or 'UniDB' = '@PROJECT_ID@')
+                 ORDER BY ga.source_id
+
+       </sql>
+     </sqlQuery>
+     -->
+
+
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
     <!-- Host Response  Graphs -->
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
@@ -956,7 +1100,7 @@
     </sqlQuery>
 
 
-       <sqlQuery name="EdaPhenotypeDatasets" includeProjects="ToxoDB,UniDB,PlasmoDB">
+       <sqlQuery name="EdaPhenotypeDatasets" includeProjects="PlasmoDB,ToxoDB,TriTrypDB,FungiDB,AmoebaDB,UniDB">
             <column name="source_id" />
             <column name="project_id" />
             <column name="project_id_url" />
@@ -1134,6 +1278,86 @@ from (
 
         </sqlQuery>
 
+       <sqlQuery name="EdaAntibodyArrayDatasets" includeProjects="PlasmoDB,UniDB">
+            <column name="source_id" />
+            <column name="project_id" />
+            <column name="project_id_url" />
+            <column name="graph_ids" />
+            <column name="default_graph_id" />
+            <column name="species" />
+            <column name="genus_species" />
+            <column name="mainOpen" />
+            <column name="dataOpen" />
+            <column name="display_name" />
+            <column name="description" />
+            <column name="has_graph_data"/>
+            <column name="has_meta_data"/>
+            <column name="meta_data_categories"/>
+            <column name="dataset_name"/>
+            <column name="dataset_id"/>
+            <column name="summary"/>
+            <column name="short_attribution"/>
+            <column name="assay_type"/>
+            <column name="plot_configs_json"/>
+            <sql>
+
+<![CDATA[
+select g.*
+     , CASE WHEN '@PROJECT_ID@' = 'UniDB' THEN 'EuPathDB' ELSE g.project_id END AS project_id_url
+     , regexp_substr(graph_ids, '[^,]*') as default_graph_id
+from (
+        select ga.source_id, ga.project_id,
+             ga.organism as gene_organism, ga.genus_species ,
+             psgene.profile_graph_id as graph_ids,
+             case when psgene.profile_graph_id is null then 0 else 1 end as has_graph_data,
+             'TRUE' as mainOpen, 'FALSE' as dataOpen,
+             'FALSE' has_meta_data, '' as meta_data_categories,
+             graph_descrip.*, dp.summary, dp.short_attribution, dp.display_name,
+             dp.description, 'Antibody Array' as assay_type, dp.dataset_presenter_id as dataset_id,dp.name as dataset_name
+      from webready.GeneAttributes_p ga,
+           apidbtuning.DatasetDatasource dds,
+           apidbtuning.datasetPresenter dp
+           LEFT JOIN (
+             SELECT dataset_name as graph_dataset_name,
+                    JSON_ARRAYAGG(
+                      JSON_OBJECT(
+                        'plotName' VALUE plot_name,
+                        'plotType' VALUE plot_type,
+                        'xAxisEntityId' VALUE x_axis_entity_id,
+                        'yAxisEntityId' VALUE y_axis_entity_id,
+                        'xAxisVariableId' VALUE x_axis_variable_id,
+                        'yAxisVariableId' VALUE y_axis_variable_id,
+                        'displaySpecVariableId' VALUE 'VEUPATHDB_GENE_ID',
+                        -- A box plot has no per-point identity to highlight, so
+                        -- the gene must be selected by subsetting instead.
+                        'displayMode' VALUE 'subset',
+                        'xMin' VALUE x_min,
+                        'xMax' VALUE x_max,
+                        'yMin' VALUE y_min,
+                        'yMax' VALUE y_max
+                       )
+                      ) AS plot_configs_json
+             FROM apidbtuning.edagenegraph
+             GROUP BY graph_dataset_name
+           ) graph_descrip ON graph_descrip.graph_dataset_name = dp.name,
+           (WITH dataset_genes as (
+               SELECT '' as dataset_name, '' as source_id
+               -- TEMPLATE_ANCHOR antibodyArrayEdaGeneTableSql
+           )
+          select ga.source_id, p.dataset_name, p.source_id as profile_graph_id
+          from dataset_genes p
+          join webready.geneid_p gi on gi.id = p.source_id and gi.org_abbrev IN (%%PARTITION_KEYS%%)
+          join webready.GeneAttributes_p ga on ga.source_id = gi.gene and ga.org_abbrev IN (%%PARTITION_KEYS%%)
+            ) psgene
+        where ga.source_id = psgene.source_id
+          and psgene.dataset_name = dds.name
+          and dds.dataset_presenter_id = dp.dataset_presenter_id
+          and dds.category = 'Immunology'
+) g
+ ]]>
+       </sql>
+
+        </sqlQuery>
 
     <sqlQuery name="PhenotypeScoreGraphs" includeProjects="PlasmoDB,UniDB">
       <column name="source_id" />
@@ -1518,22 +1742,22 @@ from (
             , STRING_AGG(species, '<br/>' ORDER BY species) AS species
           FROM (
             SELECT ga.source_id, ga.project_id, pan.uri
-              , CASE WHEN property = 'Feature Type' THEN value AS featuretype
-              , CASE WHEN property = 'Gene Name' THEN value AS genename
-              , CASE WHEN property = 'CGDID' THEN value AS cgdid
-              , CASE WHEN property = 'Reference' THEN value AS reference
-              , CASE WHEN property = 'Experiment Type' THEN value AS experimenttype
-              , CASE WHEN property = 'Mutant Type' THEN value AS mutanttype
-              , CASE WHEN property = 'Allele' THEN value AS allele
-              , CASE WHEN property = 'Strain background' THEN value AS strainbackground
-              , CASE WHEN property = 'Phenotype' THEN value AS phenotype
-              , CASE WHEN property = 'Chemical' THEN value AS chemical
-              , CASE WHEN property = 'Condition' THEN value AS condition
-              , CASE WHEN property = 'Details' THEN value AS details
-              , CASE WHEN property = 'Reporter' THEN value AS reporter
-              , CASE WHEN property = 'Anatomical Structure' THEN value AS anatomicalstructure
-              , CASE WHEN property = 'Virulence Model' THEN value AS virulencemodel
-              , CASE WHEN property = 'Species' THEN value AS species
+              , CASE WHEN property = 'Feature Type' THEN value END AS featuretype
+              , CASE WHEN property = 'Gene Name' THEN value END AS genename
+              , CASE WHEN property = 'CGDID' THEN value END AS cgdid
+              , CASE WHEN property = 'Reference' THEN value END AS reference
+              , CASE WHEN property = 'Experiment Type' THEN value END AS experimenttype
+              , CASE WHEN property = 'Mutant Type' THEN value END AS mutanttype
+              , CASE WHEN property = 'Allele' THEN value END AS allele
+              , CASE WHEN property = 'Strain background' THEN value END AS strainbackground
+              , CASE WHEN property = 'Phenotype' THEN value END AS phenotype
+              , CASE WHEN property = 'Chemical' THEN value END AS chemical
+              , CASE WHEN property = 'Condition' THEN value END AS condition
+              , CASE WHEN property = 'Details' THEN value END AS details
+              , CASE WHEN property = 'Reporter' THEN value END AS reporter
+              , CASE WHEN property = 'Anatomical Structure' THEN value END AS anatomicalstructure
+              , CASE WHEN property = 'Virulence Model' THEN value END AS virulencemodel
+              , CASE WHEN property = 'Species' THEN value END AS species
            from apidb.nafeaturephenotype r, webready.GeneAttributes_p ga,
                 study.protocolappnode pan, study.nodeset s , apidbtuning.NodeSetOutputNode sl
            where pan.protocol_app_node_id = r.protocol_app_node_id
@@ -1688,7 +1912,7 @@ from (
           select ga.source_id, ga.project_id, r.score_type
                , CASE WHEN r.score_type = 'mutability in CDS'
                  THEN CASE when r.score = 0 then 'mutable' when r.score = 1 then 'nonmutable' else 'not_determined' end
-                 ELSE round(r.score, 2)::VARCHAR END as score
+                 ELSE round(r.score::numeric, 2)::VARCHAR END as score
           from apidb.phenotypescore r, webready.GeneAttributes_p ga
           where ga.na_feature_id = r.na_feature_id
             and r.row_alg_invocation_id in
@@ -1902,7 +2126,7 @@ from (
     </sqlQuery>
 
 
-    <sqlQuery name="Cellxgene" isCacheable="false" includeProjects="PlasmoDB,TriTrypDB,PiroplasmaDB,ToxoDB,CryptoDB,HostDB,UniDB">
+    <sqlQuery name="Cellxgene" isCacheable="false" includeProjects="PlasmoDB,TriTrypDB,PiroplasmaDB,ToxoDB,CryptoDB,HostDB,UniDB,VectorBase">
       <column name="source_id"/>
       <column name="project_id"/>
       <column name="source_ids"/>
@@ -2033,27 +2257,6 @@ from (
       </sql>
     </sqlQuery>
 
-
-    <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
-    <!-- HTS SNPs Alignment -->
-    <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
-
-    <sqlQuery name="HtsSNPsAlignment" includeProjects="PiroplasmaDB,AmoebaDB,PlasmoDB,ToxoDB,CryptoDB,TriTrypDB,FungiDB,UniDB"
-              isCacheable="false">
-      <column name="source_id"/>
-      <column name="project_id"/>
-      <column name="strain"/>
-      <sql>
-        <![CDATA[
-          SELECT distinct ga.source_id, ga.project_id, scs.strain
-          FROM   apidbtuning.snpChipStrains scs,
-                 webready.GeneAttributes_p ga
-          WHERE  scs.organism = ga.organism
-            AND ga.org_abbrev IN (%%PARTITION_KEYS%%)
-          ORDER BY scs.strain
-        ]]>
-      </sql>
-    </sqlQuery>
 
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
     <!-- Mercator Alignment                                           -->
@@ -2385,26 +2588,25 @@ from (
       <column name="display_id"/>
       <column name="project_id"/>
       <column name="image_uri"/>
+      <column name="image_url"/>
       <column name="note"/>
       <column name="image_type"/>
       <sql>
         <![CDATA[
          SELECT DISTINCT image_uri, replace(note, 'GO term: ', '') AS note,
-           image_type, display_order,
+           image_type, display_order, image_url,
            source_id, display_id, project_id
          FROM (
            SELECT DISTINCT img.image_uri, img.note, img.image_type,
+                   CASE WHEN ga.project_id = 'TriTrypDB' THEN
+                     '<a href="/common/tbruTREU927/image/tbruTREU927_DBP_GeneImage_RSRC/' || image_uri || '">' ||
+                     '<img src="/common/tbruTREU927/image/tbruTREU927_DBP_GeneImage_RSRC/' || image_uri || '" width="150" height="113"></a>'
+                   ELSE '<a href="/cgi-bin/geneimage?source_id=' || source_id || '&project_id=' || ga.project_id ||
+                     '"><img src="/common/GintestinalisAssemblageA/image/gassAWB_DBP_GeneImage_RSRC/' || image_uri || '.jpg" width="150" height="150"></a>' END image_url,
                     ga.source_id, ga.source_id as display_id, img.display_order, ga.project_id
            FROM apidb.nafeatureimage img, webready.GeneAttributes_p ga
            WHERE IMG.na_feature_id = ga.na_feature_id
             AND ga.org_abbrev IN (%%PARTITION_KEYS%%)
-           UNION
-           SELECT DISTINCT img.image_uri, img.note, img.image_type,
-                   ta.gene_source_id as source_id,
-                   ta.source_id as display_id, img.display_order, ta.project_id
-           FROM apidb.NAFeatureImage img, webready.TranscriptAttributes_p ta
-           WHERE img.na_feature_id = ta.na_feature_id
-            AND ta.org_abbrev IN (%%PARTITION_KEYS%%)
          ) ORDER BY display_id, display_order
        ]]>
       </sql>
@@ -2790,11 +2992,13 @@ from (
                   END AS attribution
                 , dp.dataset_presenter_id
               FROM
-                webready.SpliceSiteTranscript_ps sst
+                webready.SpliceSiteTranscript_p sst
                 , apidb.splicesitefeature ssf
                 , study.protocolappnode pan
                 , apidbtuning.NodeSetOutputNode sl
                 , study.nodeset s
+                , sres.externaldatabaserelease edr
+                , sres.externaldatabase ed
                 , apidbtuning.datasetpresenter dp
                 , webready.TranscriptAttributes_p ta
               WHERE ssf.na_sequence_id = sst.na_sequence_id
@@ -2804,7 +3008,10 @@ from (
                 AND pan.protocol_app_node_id = ssf.protocol_app_node_id
                 AND sl.protocol_app_node_id = pan.protocol_app_node_id
                 AND s.node_set_id = sl.node_set_id
-                AND dp.name = replace(s.name, '_PolyA_', '_Spliced_Leader_')
+                -- dataset name comes from the nodeset's external database; nodeset.name is free text
+                AND edr.external_database_release_id = s.external_database_release_id
+                AND ed.external_database_id = edr.external_database_id
+                AND dp.name = replace(ed.name, '_PolyA_', '_Spliced_Leader_')
                 AND ta.gene_source_id = sst.gene_source_id
                 AND ssf.type = 'Splice Site'
                 AND ta.org_abbrev IN (%%PARTITION_KEYS%%)
@@ -2857,11 +3064,13 @@ from (
             , CASE WHEN (dp.short_display_name like '%Myler%')
                 THEN 'Myler lab' ELSE dp.short_attribution END as attribution
             , dp.dataset_presenter_id
-          FROM webready.SpliceSiteTranscript_ps sst
+          FROM webready.SpliceSiteTranscript_p sst
             , apidb.splicesitefeature ssf
             , study.protocolappnode pan
             , apidbtuning.NodeSetOutputNode sl
             , study.nodeset s
+            , sres.externaldatabaserelease edr
+            , sres.externaldatabase ed
             , apidbtuning.datasetpresenter dp
             , webready.TranscriptAttributes_p ta
           WHERE ssf.na_sequence_id = sst.na_sequence_id
@@ -2871,11 +3080,14 @@ from (
             AND pan.protocol_app_node_id = ssf.protocol_app_node_id
             AND sl.protocol_app_node_id = pan.protocol_app_node_id
             AND s.node_set_id = sl.node_set_id
+            -- dataset name comes from the nodeset's external database; nodeset.name is free text
+            AND edr.external_database_release_id = s.external_database_release_id
+            AND ed.external_database_id = edr.external_database_id
             --TODO Fix this!
-            AND (((s.name = 'lmajFriedlin_sbri_myler_PolyA_rnaSeqSplicedLeaderAndPolyASites_RSRC' OR s.name = 'ldonBPK282A1_sbri_myler_rnaSeqSplicedLeaderAndPolyASites_RSRC')
-                    AND dp.name = replace(s.name, '_PolyA_', '_Spliced_Leader_') )
-                OR (s.name = 'tbruTREU927_George_Cross_PolyA_rnaSeqSplicedLeaderAndPolyASites_RSRC' AND dp.name = replace(s.name, '_PolyA_', '_Splice_Leader_'))
-                OR (s.name = 'tbruTREU927_Tschudi_Transcriptome_PolyA_rnaSeqSplicedLeaderAndPolyASites_RSRC' AND dp.name = replace(s.name, '_PolyA_', '_Spliced_Leaders_')))
+            AND (((ed.name = 'lmajFriedlin_sbri_myler_PolyA_rnaSeqSplicedLeaderAndPolyASites_RSRC' OR ed.name = 'ldonBPK282A1_sbri_myler_rnaSeqSplicedLeaderAndPolyASites_RSRC')
+                    AND dp.name = replace(ed.name, '_PolyA_', '_Spliced_Leader_') )
+                OR (ed.name = 'tbruTREU927_George_Cross_PolyA_rnaSeqSplicedLeaderAndPolyASites_RSRC' AND dp.name = replace(ed.name, '_PolyA_', '_Splice_Leader_'))
+                OR (ed.name = 'tbruTREU927_Tschudi_Transcriptome_PolyA_rnaSeqSplicedLeaderAndPolyASites_RSRC' AND dp.name = replace(ed.name, '_PolyA_', '_Spliced_Leaders_')))
             AND ta.gene_source_id = sst.gene_source_id
             AND ssf.type = 'Poly A'
             AND ta.org_abbrev IN (%%PARTITION_KEYS%%)
@@ -3013,7 +3225,7 @@ from (
                 FROM (
                     SELECT mss.source_id
                       , mss.gene_source_id
-                      , mss.aa_start_min AS modification_site
+                      , mss.residue_location AS modification_site
                       , mss.experiment
                       , mss.sample_display_name AS sample
                       , sum(mss.spectrum_count) AS sum_spectrum_count
@@ -3022,7 +3234,7 @@ from (
                       , count(*) AS distinct_peptides
                     FROM apidbtuning.msmodifiedpeptidesummary_p mss
                     WHERE org_abbrev IN (%%PARTITION_KEYS%%)
-                    GROUP BY mss.experiment, mss.sample_display_name, mss.aa_start_min, mss.source_id, mss.gene_source_id,
+                    GROUP BY mss.experiment, mss.sample_display_name, mss.residue_location, mss.source_id, mss.gene_source_id,
                       mss.modification_type, mss.residue
                   ) t
                 GROUP BY gene_source_id, modification_site, experiment, sample, sum_spectrum_count, term_name, residue,
@@ -3249,7 +3461,11 @@ from (
 	    <column name="assigned_by"/>
             <sql>
             <![CDATA[
-             select ga.source_id,
+             select distinct on (ga.source_id,
+                                 coalesce(p.transcript_ids, ga.representative_transcript),
+                                 coalesce(p.product, ga.product),
+                                 p.assigned_by)
+                 ga.source_id,
                  coalesce(p.transcript_ids, ga.representative_transcript) as transcript_ids,
                  ga.project_id,
                  coalesce(p.product, ga.product) as product,
@@ -3261,6 +3477,10 @@ from (
              from apidbTuning.GeneAttributes ga
              left join apidbTuning.AllGeneProducts_p p on ga.source_id = p.source_id
              where ga.org_abbrev in (%%PARTITION_KEYS%%)
+             order by ga.source_id,
+                      coalesce(p.transcript_ids, ga.representative_transcript),
+                      coalesce(p.product, ga.product),
+                      p.assigned_by
             ]]>
             </sql>
         </sqlQuery> 
@@ -4050,6 +4270,7 @@ from (
     <!--                                                                                                                  -->
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
     <sqlQuery name="MetaTable" isCacheable="false" >
+      <paramRef ref="InternalParams.user_id"/>
       <column name="source_id"/>
       <column name="project_id"/>
       <column name="target_name"/>
@@ -4058,6 +4279,7 @@ from (
 
       <sql>
         <![CDATA[
+             select * from (		 
                  with modelrefs as 		  
                              (
                                SELECT DISTINCT dmr.target_name, dmr.target_type , dd.taxon_id
@@ -4076,7 +4298,27 @@ from (
                     , apidbtuning.GeneAttributes ga
                  WHERE (modelrefs.taxon_id = ga.taxon_id OR modelrefs.taxon_id is null )
                   AND (ga.project_id = '@PROJECT_ID@' or 'UniDB' = '@PROJECT_ID@')
-                 ORDER BY ga.source_id, target_name
+
+		 UNION
+
+		  --have to force in the user dataset phenotype data.  only show the table if this gene is in a pheno dataset
+                  SELECT ga.source_id, ga.project_id, 'UserDatasetsPhenotypeGraphsDataTable', 'table', ga.organism as organisms
+                  FROM webready.GeneAttributes_p ga, (
+                     select distinct string_value as source_id
+                     from @VDI_DATASETS_SCHEMA@.ud_attributevalue av,
+                          @VDI_DATASETS_SCHEMA@.ud_attributegraph ag,
+                          @VDI_CONTROL_SCHEMA@.availableUserDatasets aud
+                     where aud.user_id = $$user_id$$
+                     and av.user_dataset_id = aud.user_dataset_id
+                     and ag.user_dataset_id = aud.user_dataset_id
+                     and av.attribute_stable_id = ag.stable_id
+                     and ag.stable_id = 'VEUPATHDB_GENE_ID' 
+                  ) gd
+                  WHERE lower(ga.source_id) = lower(gd.source_id)
+                  AND ga.org_abbrev IN (%%PARTITION_KEYS%%)
+                  AND (ga.project_id = '@PROJECT_ID@' or 'UniDB' = '@PROJECT_ID@')
+               )
+	       ORDER BY source_id, target_name
        ]]>
       </sql>
     </sqlQuery>
@@ -4323,11 +4565,17 @@ from (
             FROM apidbTuning.ExpressionGraphsData d,
 	         apidbTuning.DatasetDatasource dd,
 		 webready.GeneAttributes_p ga,
+                 -- same mapping as ExpressionGraphs
                  (select distinct rso.ref_source_id as profile_graph_id, p.dataset_name, rso.source_id
                    from webready.RefSynOrthologousGenes_p rso
                      , apidbtuning.Profile p
                    where p.source_id = rso.ref_source_id
                    and rso.org_abbrev in (%%PARTITION_KEYS%%)
+                   union
+                   select p.source_id::text as profile_graph_id, p.dataset_name, p.source_id::text  -- text casts let the gene filter reach into the union
+                   from apidbtuning.Profile p, webready.GeneAttributes_p oga
+                   where p.source_id = oga.source_id
+                   and oga.org_abbrev in (%%PARTITION_KEYS%%)
 		 ) ggp
           -- customisation for Hehl datasets
           WHERE ((dd.dataset_presenter_id = 'DS_173528b522' AND d.dataset_id IN ('DS_173528b522', 'DS_e7467c0306'))
@@ -4390,8 +4638,8 @@ from (
             , dd.dataset_presenter_id AS dataset_id
             , coalesce(psdi.profile_set_display_name, ps.name) AS profile_set_display_name
             , CONCAT(smpl.protocol_app_node_name , ' ' , smpl.profile_set_suffix ) as sample_name
-            , round(nfe.value, 2) AS value
-            , round(nfe.percentile_channel1, 2) AS percentile_channel1
+            , round(nfe.value::numeric, 2) AS value
+            , round(nfe.percentile_channel1::numeric, 2) AS percentile_channel1
           FROM
             results.nafeatureexpression nfe
             , webready.GeneAttributes_p ga
@@ -4407,6 +4655,7 @@ from (
                from webready.RefSynOrthologousGenes_p rso
                   , apidbtuning.Profile p
                where p.source_id = rso.ref_source_id
+               and p.dataset_name = 'tbruTREU927_RNAi_Horn_CDS_rnaSeq_RSRC'
                and rso.org_abbrev in (%%PARTITION_KEYS%%)
 	      ) ggp
           WHERE ga.na_feature_id = nfe.na_feature_id
@@ -4419,7 +4668,6 @@ from (
             AND r.external_database_id = d.external_database_id
             AND d.name = dd.name
             AND dd.dataset_presenter_id = 'DS_98fb258539' -- this is the TriTryp RNA-Seq phenotype dataset id
-            AND ps.study_id = smpl.study_id
             AND smpl.protocol_app_node_id = pan.protocol_app_node_id
             AND smpl.profile_type = 'values'
             AND ga.org_abbrev IN (%%PARTITION_KEYS%%)
@@ -4504,7 +4752,7 @@ from (
             , dd.dataset_presenter_id AS dataset_id
             , coalesce(psdi.profile_set_display_name, ps.name) AS profile_set_display_name
             , pan.name AS sample_name
-            , round(nfe.value, 2) AS value
+            , round(nfe.value::numeric, 2) AS value
           FROM
             results.nafeaturehostresponse nfe
             , webready.GeneAttributes_p ga
@@ -4538,7 +4786,7 @@ from (
 
 
 
-          <sqlQuery name="EdaPhenotypeGraphsDataTable" isCacheable="false" includeProjects="ToxoDB,UniDB,PlasmoDB">
+          <sqlQuery name="EdaPhenotypeGraphsDataTable" isCacheable="false" includeProjects="PlasmoDB,ToxoDB,TriTrypDB,FungiDB,AmoebaDB,UniDB">
             <column name="source_id"/>
             <column name="project_id"/>
             <column name="dataset_id"/>
@@ -4546,7 +4794,7 @@ from (
             <column name="value"/>
             <sql>
             <![CDATA[
-SELECT ga.source_id, ga.project_id, gd.variable, coalesce(gd.string_value, coalesce(round(gd.number_value, 4)::text, gd.date_value::text)) AS value, gd.dataset_id
+SELECT ga.source_id, ga.project_id, gd.variable, coalesce(gd.string_value, coalesce(round(gd.number_value::numeric, 4)::text, gd.date_value::text)) AS value, gd.dataset_id
 FROM webready.GeneAttributes_p ga, (
    WITH raw_data as (
        SELECT '' as gene,
@@ -4582,7 +4830,7 @@ FROM webready.GeneAttributes_p ga, (
             <column name="value"/>
             <sql>
             <![CDATA[
-SELECT ga.source_id, ga.project_id, gd.variable, coalesce(gd.string_value, coalesce(round(gd.number_value, 4)::text, gd.date_value::text)) AS value, gd.dataset_id
+SELECT ga.source_id, ga.project_id, gd.variable, coalesce(gd.string_value, coalesce(round(gd.number_value::numeric, 4)::text, gd.date_value::text)) AS value, gd.dataset_id
 FROM webready.GeneAttributes_p ga, (
    SELECT '' as gene,
           '' as variable,
@@ -4598,6 +4846,31 @@ FROM webready.GeneAttributes_p ga, (
       </sql>
     </sqlQuery>
 
+          <sqlQuery name="EdaAntibodyArrayGraphsDataTable" isCacheable="false" includeProjects="PlasmoDB,UniDB">
+            <column name="source_id"/>
+            <column name="project_id"/>
+            <column name="dataset_id"/>
+            <column name="sample"/>
+            <column name="value"/>
+            <sql>
+            <![CDATA[
+SELECT ga.source_id, ga.project_id, gd.sample, round(gd.value::numeric, 4)::text AS value, gd.dataset_id
+FROM webready.GeneAttributes_p ga, (
+   WITH raw_data as (
+       SELECT '' as gene,
+              '' as sample,
+              0 as value,
+              'HAPPY_BIRTHDAY' as dataset_id
+       -- TEMPLATE_ANCHOR antibodyArrayDataTableGeneTableSql
+   )
+   SELECT rd.gene, rd.sample, rd.value, rd.dataset_id
+   FROM raw_data rd
+) gd
+   WHERE ga.source_id = gd.gene
+     AND ga.org_abbrev IN (%%PARTITION_KEYS%%)
+        ]]>
+      </sql>
+    </sqlQuery>
 
     <sqlQuery name="PhenotypeScoreGraphsDataTable" isCacheable="false" includeProjects="PlasmoDB,UniDB">
       <column name="source_id"/>
@@ -4618,8 +4891,8 @@ FROM webready.GeneAttributes_p ga, (
             , pan.name AS sample_name
             , CASE WHEN cp.score_type = 'mutability in CDS'
                    THEN CASE when cp.score = 0 then 'mutable' when cp.score = 1 then 'nonmutable' else 'not_determined' end
-                   ELSE cast(round(cp.score, 2) as  VARCHAR(10)) END as phenotype_score
-            --, round(cp.score, 2) as phenotype_score
+                   ELSE cast(round(cp.score::numeric, 2) as  VARCHAR(10)) END as phenotype_score
+            --, round(cp.score::numeric, 2) as phenotype_score
             , cp.score_type
           FROM
             apidb.phenotypescore cp
@@ -4659,7 +4932,7 @@ FROM webready.GeneAttributes_p ga, (
             , dd.dataset_presenter_id AS dataset_id
             , coalesce(psdi.profile_set_display_name, ps.name) AS profile_set_display_name
             , pan.name AS sample_name
-            , round(cp.relative_growth_rate, 2)::VARCHAR AS phenotype_score
+            , round(cp.relative_growth_rate::numeric, 2)::VARCHAR AS phenotype_score
             , 'relative growth rate' AS score_type
           FROM
             apidb.phenotypegrowthrate cp
@@ -4749,6 +5022,7 @@ FROM webready.GeneAttributes_p ga, (
                 AND ga.na_feature_id = dbna.na_feature_id
                 AND ga.organism IN ('Candida albicans SC5314', 'Saccharomyces cerevisiae S288C','Schizosaccharomyces pombe 972h-')
                 AND edd.dataset_presenter_display_name  IN ('SGD','PomBase','CGD')
+                AND ga.project_id = 'FungiDB'
                 AND ga.org_abbrev IN (%%PARTITION_KEYS%%)
                 AND dbna.org_abbrev IN (%%PARTITION_KEYS%%)
             UNION
@@ -4777,17 +5051,17 @@ FROM webready.GeneAttributes_p ga, (
                 AND og.ortho_na_feature_id = dbna.na_feature_id
                 AND og.source_id != og.ortho_gene_source_id
                 AND edd.dataset_presenter_display_name  IN ('SGD','PomBase','CGD')
+                AND og.project_id = 'FungiDB'
             UNION
               SELECT
-                og.ortho_gene_source_id as source_id,
-                CONCAT('<a href="https://flybase.org/reports/' , ref.primary_identifier , '.html" target="_blank">' , og.source_id , '</a>' ) as link,
+                og.source_id,
+                CONCAT('<a href="https://flybase.org/reports/' , ref.primary_identifier , '.html" target="_blank">' , og.ortho_gene_source_id , '</a>' ) as link,
                 'FlyBase' AS dataset
               FROM
                   sres.externalDatabaseRelease edr
                 , sres.externalDatabase ed
                 , sres.dbref ref
                 , webready.DbRefNaFeature_p dbna
-                , webready.GeneAttributes_p ga
                 , (SELECT gog.gene_id as source_id
 	    	 , gog.project_id
 		 , ota.gene_source_id AS ortho_gene_source_id
@@ -4801,8 +5075,8 @@ FROM webready.GeneAttributes_p ga, (
                 AND lower(ed.name) like 'flybase%_gene_id'
                 AND ref.external_database_release_id = edr.external_database_release_id
                 AND dbna.db_ref_id = ref.db_ref_id
-                AND ga.na_feature_id = dbna.na_feature_id
-                AND ga.source_id = og.source_id
+                AND dbna.na_feature_id = og.ortho_na_feature_id
+                AND og.project_id = 'VectorBase'
           ) t
         ]]>
       </sql>

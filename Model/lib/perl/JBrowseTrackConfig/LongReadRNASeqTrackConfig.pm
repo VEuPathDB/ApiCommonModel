@@ -44,13 +44,14 @@ sub new {
 	$store = ApiCommonModel::Model::JBrowseTrackConfig::GFFStore->new($args);
 
         $self->setTrackType("FeatureTrack");
-	#$self->setDisplayType("LinearFeatureDisplay");
+        $self->setDisplayType("LinearBasicDisplay");
 	$self->setTrackTypeDisplay("Alignment"); 
     }
 
     $self->setStore($store);
 
     $self->setColor("{processedApolloTranscriptColor}");
+    $self->setJBrowse2Color($self->veupathJexl('veupathStrandColor', '#6666FF', '#F18F74'));
     $self->setBorderColor("{processedTranscriptBorderColor}");
 
     $self->setDisplayMode("normal");
@@ -90,7 +91,6 @@ sub getJBrowse2Object{
         $jbrowse2Object->{adapter}->{gffGzLocation} = {uri => $uri, locationType => "UriLocation"};
 	$jbrowse2Object->{adapter}->{index}->{location} = {uri => $indexLocation, locationType => "UriLocation"};
 	#$jbrowse2Object->{adapter}->{type} = "Gff3TabixAdapter";
-	$jbrowse2Object->{displays}->[0]->{displayId} = "gff_" . scalar($self);
 
 	return $jbrowse2Object;
 }

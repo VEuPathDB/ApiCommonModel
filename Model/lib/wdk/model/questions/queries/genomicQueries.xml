@@ -39,16 +39,61 @@
       <column name="input_id"/>
       <sql>
         <![CDATA[
-          SELECT DISTINCT t.sequence AS source_id,
-             string_agg(t.source_id, ', ') AS input_id,
-             sa.project_id
-            FROM apidbtuning.GenomicSeqAttributes sa,
-               (SELECT DISTINCT ds.source_id, si.sequence
-                FROM webready.GenomicSequenceId_p si, ($$sequenceId$$) ds
-                WHERE LOWER(si.id) LIKE REGEXP_REPLACE(REPLACE(LOWER(ds.source_id), '*', '%'), '[[:space:]]', '')) t
-           WHERE t.sequence = sa.source_id
-             AND ('@PROJECT_ID@' = 'UniDB' OR sa.project_id = '@PROJECT_ID@')
-          GROUP BY t.sequence, sa.project_id
+          WITH input AS MATERIALIZED (
+            -- normalize each uploaded ID once
+            SELECT DISTINCT
+                   ds.source_id AS input_id,
+                   lower(regexp_replace(ds.source_id, '\s', '', 'g')) AS id_lc
+            FROM ($$sequenceId$$) ds
+          ),
+          orgs AS MATERIALIZED (
+            -- this project's organisms = partition keys of webready.GenomicSequenceId_p
+            SELECT org_abbrev
+            FROM webready.organismabbreviation_p oa
+            WHERE ('@PROJECT_ID@' = 'UniDB' OR oa.project_id = '@PROJECT_ID@')
+          ),
+          wild AS MATERIALIZED (
+            -- wildcard IDs only: escape LIKE metacharacters, then * -> %
+            SELECT input_id,
+                   replace(replace(replace(replace(id_lc, '\', '\\'), '%', '\%'), '_', '\_'), '*', '%') AS pat
+            FROM input
+            WHERE strpos(id_lc, '*') > 0
+          ),
+          matches AS (
+            -- exact IDs: one index probe into one partition per (org, id)
+            SELECT i.input_id, s.sequence
+            FROM input i
+            CROSS JOIN orgs o
+            CROSS JOIN LATERAL (
+              SELECT si.sequence
+              FROM webready.GenomicSequenceId_p si
+              WHERE si.org_abbrev = o.org_abbrev
+                AND lower(si.id) = i.id_lc
+              OFFSET 0  -- optimization fence: stops the planner flattening this LATERAL into a hash join,
+                        -- forcing a per-(org, id) parameterized probe so only that org's partition is touched
+            ) s
+            WHERE strpos(i.id_lc, '*') = 0
+            UNION
+            -- wildcard IDs: scan only this project's partitions
+            SELECT w.input_id, s.sequence
+            FROM wild w
+            CROSS JOIN orgs o
+            CROSS JOIN LATERAL (
+              SELECT si.sequence
+              FROM webready.GenomicSequenceId_p si
+              WHERE si.org_abbrev = o.org_abbrev
+                AND lower(si.id) LIKE w.pat
+              OFFSET 0  -- optimization fence: without it a flattened hash join would scan every
+                        -- partition (all projects); this keeps it to one partition per (org, pattern)
+            ) s
+          )
+          SELECT m.sequence AS source_id,
+                 string_agg(DISTINCT m.input_id, ', ') AS input_id,
+                 sa.project_id
+          FROM matches m
+          JOIN apidbtuning.GenomicSeqAttributes sa ON sa.source_id = m.sequence
+          WHERE ('@PROJECT_ID@' = 'UniDB' OR sa.project_id = '@PROJECT_ID@')
+          GROUP BY m.sequence, sa.project_id
         ]]>
       </sql>
     </sqlQuery>
@@ -66,7 +111,7 @@
 
       <column name="source_id"/>
       <column name="project_id"/>
-      <sql includeProjects="PlasmoDB,ToxoDB,CryptoDB,TrichDB,TriTrypDB,AmoebaDB,MicrosporidiaDB,FungiDB,HostDB,SchistoDB,UniDB,VectorBase,InitDB,PiroplasmaDB,GiardiaDB">
+      <sql includeProjects="HelminthDB,PlasmoDB,ToxoDB,CryptoDB,TrichDB,TriTrypDB,AmoebaDB,MicrosporidiaDB,FungiDB,HostDB,UniDB,VectorBase,InitDB,PiroplasmaDB,GiardiaDB">
         <![CDATA[
           SELECT atr.source_id, atr.project_id
           FROM  webready.GenomicSeqAttributes_p atr
@@ -135,7 +180,7 @@
         <paramValue name="BlastDatabaseType">Genome</paramValue>
       </testParamValues>
 
-      <testParamValues includeProjects="FungiDB,HostDB,SchistoDB,UniDB,VectorBase,InitDB">
+      <testParamValues includeProjects="FungiDB,HostDB,HelminthDB,UniDB,VectorBase,InitDB">
         <paramValue name="BlastQuerySequence"></paramValue>
         <paramValue name="BlastDatabaseOrganism"></paramValue>
       </testParamValues>
@@ -214,7 +259,7 @@
         <paramValue name="MultiBlastDatabaseType">Genome</paramValue>
       </testParamValues>
 
-      <testParamValues includeProjects="FungiDB,HostDB,SchistoDB,UniDB,VectorBase,InitDB">
+      <testParamValues includeProjects="FungiDB,HostDB,HelminthDB,UniDB,VectorBase,InitDB">
         <paramValue name="BlastQuerySequence"></paramValue>
         <paramValue name="BlastDatabaseOrganism"></paramValue>
       </testParamValues>
@@ -307,9 +352,27 @@
     <!-- Ploidy                                                   -->
     <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
 
-    <sqlQuery name="ByCopyNumber"  includeProjects="AmoebaDB,TriTrypDB,PlasmoDB,ToxoDB,CryptoDB,FungiDB,UniDB">
-      <paramRef ref="organismParams.organismSinglePickCnv"/> <!-- queryRef="organismVQ.CNV"/ -->
-      <paramRef ref="sharedParams.CNV_strain"/>
+    <sqlQuery name="ByCopyNumber"  includeProjects="AmoebaDB,TriTrypDB,PlasmoDB,ToxoDB,CryptoDB,FungiDB,PiroplasmaDB,UniDB">
+      <!-- CNVChr, not CNVGene: this search reads only chromosome ploidy. A vocabulary
+           override on organismSinglePick rather than a new param, so the
+           eda_sample_table_suffix / cnv_sample_meta dependency chain stays intact. -->
+      <!-- quote="false" here pairs with the SINGLE QUOTES written around
+           $$organismSinglePick$$ in the SQL below. One of the two must supply the quotes
+           and only one may: this param's vocab query VariantVQ.EdaSampleTableSuffix also
+           hand-quotes it, and the quote attribute on THIS paramRef governs the
+           substitution into that vocab query as well as into the SQL below. So
+           quote="true" doubles the quotes in the vocab query (''Plasmodium vivax P01'' -
+           a 500 from the searches service) while quote="false" with a bare $$...$$ here
+           leaves the value unquoted when the search RUNS (syntax error at or near
+           "falciparum"). Both failures are runtime-only; neither shows at build time.
+           Hand-quoting is safe ONLY because every use below is a single-valued
+           "= $$organismSinglePick$$". Do not copy this into an IN clause: WDK quotes
+           each element of a multi-valued list itself, and a hand-written pair of quotes
+           around the whole list is not the same string. -->
+      <paramRef ref="organismParams.organismSinglePick" queryRef="organismVQ.CNVChr"
+                quote="false" noTranslation="true"/>
+      <paramRef ref="variantParams.eda_sample_table_suffix"/>
+      <paramRef ref="variantParams.cnv_sample_meta"/>
       <paramRef ref="genomicParams.chrCopyNumber"/>
       <paramRef ref="genomicParams.medianOrIndividual"/>
       <column name="project_id"/>
@@ -320,17 +383,13 @@
       <sql>
         <![CDATA[
           WITH bySample AS (
-            SELECT sa.source_id
-              , sa.project_id
-              , ccn.chr_copy_number
-              , pan.name
-            FROM apidb.chrcopynumber ccn
-              , study.protocolappnode pan
-              , webready.GenomicSeqAttributes_p sa
-            WHERE ccn.protocol_app_node_id in ($$CNV_strain$$)
-              AND ccn.protocol_app_node_id = pan.protocol_app_node_id
-              AND sa.na_sequence_id = ccn.na_sequence_id
-              AND sa.chromosome IS NOT NULL
+            SELECT c.source_id
+              , c.project_id
+              , c.ploidy AS chr_copy_number
+              , c.eda_sample_stable_id
+            FROM apidbtuning.ChrCopyNumbers c
+            WHERE c.eda_sample_stable_id IN ($$cnv_sample_meta$$)
+              AND c.organism = '$$organismSinglePick$$'
           )
           , median AS (
             SELECT DISTINCT s.source_id
@@ -341,7 +400,7 @@
           SELECT DISTINCT s.source_id
             , s.project_id
             , percentile_cont(0.5) WITHIN GROUP (ORDER BY s.chr_copy_number) AS median_hits
-            , string_agg(REGEXP_REPLACE(s.name, '_[A-Za-z0-9]+ (.+)$', ''), ', ' ORDER BY s.name)  AS strains
+            , string_agg(s.eda_sample_stable_id, ', ' ORDER BY s.eda_sample_stable_id) AS strains
             , m.median AS median_all
           FROM bySample s
             , median m

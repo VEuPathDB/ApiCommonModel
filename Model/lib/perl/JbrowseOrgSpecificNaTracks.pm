@@ -5,7 +5,6 @@ use lib $ENV{GUS_HOME} . "/lib/perl";
 
 use ApiCommonModel::Model::JBrowseTrackConfig::ReferenceSequenceTrackConfig;
 use ApiCommonModel::Model::JBrowseTrackConfig::UnifiedMassSpecTrackConfig;
-use ApiCommonModel::Model::JBrowseTrackConfig::UnifiedSnpTrackConfig;
 use ApiCommonModel::Model::JBrowseTrackConfig::ScaffoldsTrackConfig;
 use ApiCommonModel::Model::JBrowseTrackConfig::CentromereTrackConfig;
 use ApiCommonModel::Model::JBrowseTrackConfig::TrnaTrackConfig;
@@ -20,6 +19,7 @@ use ApiCommonModel::Model::JBrowseTrackConfig::ProteinExpressionMassSpec;
 use ApiCommonModel::Model::JBrowseTrackConfig::SmallNcRnaSeq;
 use ApiCommonModel::Model::JBrowseTrackConfig::ApolloGffTrackConfig;
 use ApiCommonModel::Model::JBrowseTrackConfig::VcfTrackConfig;
+use ApiCommonModel::Model::JBrowseTrackConfig::VariantTrackConfig;
 use ApiCommonModel::Model::JBrowseTrackConfig::SyntenyTrackConfig;
 use ApiCommonModel::Model::JBrowseTrackConfig::LongReadRNASeqTrackConfig;
 use ApiCommonModel::Model::JBrowseTrackConfig::AntiSmashTrackConfig;
@@ -28,10 +28,14 @@ use ApiCommonModel::Model::JBrowseTrackConfig::TransposableElements;
 use ApiCommonModel::Model::JBrowseTrackConfig::MicrosatelliteStsTrackConfig;
 use ApiCommonModel::Model::JBrowseTrackConfig::HaplotypeBlockTrackConfig;
 use ApiCommonModel::Model::JBrowseTrackConfig::BindingSitesTrackConfig;
-use ApiCommonModel::Model::JBrowseTrackConfig::TandemRepeatsTrackConfig;
+use ApiCommonModel::Model::JBrowseTrackConfig::RepeatsTrackConfig;
 use ApiCommonModel::Model::JBrowseTrackConfig::EstTrackConfig;
 use ApiCommonModel::Model::JBrowseTrackConfig::OrfTrackConfig;
 use ApiCommonModel::Model::JBrowseTrackConfig::ClonedInsertEndsTrackConfig;
+use ApiCommonModel::Model::JBrowseTrackConfig::AuxiliaryGffTrackConfig;
+use ApiCommonModel::Model::JBrowseTrackConfig::TrackConfig;
+use ApiCommonModel::Model::JBrowseTrackConfig::GFFStore;
+use ApiCommonModel::Model::JBrowseTrackConfig::MultiBigWigTrackConfig;
 
 use Data::Dumper;
 
@@ -57,15 +61,15 @@ sub processOrganism {
   my $isAnnotated = ($orgHash->{isAnnotatedGenome});
   my $isReference = ($orgHash->{isReferenceStrain});
 
-  &addReferenceSequence($applicationType, $result, $nameForFileNames, $projectName, $buildNumber);
-  &addScaffolds($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber);
-  &addCentromere($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber);
-  &addTransposableElements($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber);
-  &addMicrosatelliteSts($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber);
-  &addHaplotypeBlock($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber);
-  &addFeatureBindingSite($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber);
-  &addUnifiedMassSpec($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber);
-  &addUnifiedSnp($datasetProps, $applicationType, $result);
+  &addReferenceSequence($applicationType, $result, $nameForFileNames, $projectName, $buildNumber, $organismAbbrev);
+  &addScaffolds($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber, $organismAbbrev);
+  &addCentromere($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber, $organismAbbrev);
+  &addTransposableElements($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber, $organismAbbrev);
+  &addMicrosatelliteSts($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber, $organismAbbrev);
+  &addHaplotypeBlock($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber, $organismAbbrev);
+  &addFeatureBindingSite($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber, $organismAbbrev);
+  &addUnifiedMassSpec($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber, $organismAbbrev);
+  &addMergedShortVariants($applicationType, $result, $nameForFileNames, $projectName, $buildNumber, $webservicesDir, $organismAbbrev);
 
   #  &addSynteny($applicationType, $dbh, $result);
 
@@ -76,21 +80,21 @@ sub processOrganism {
 
   &addSynteny($applicationType, $dbh, $result, $organismAbbrev, $projectName);
 
-  &addChipChipTracks($result, $datasetProperties, $webservicesDir, $projectName, $buildNumber,$nameForFileNames, $applicationType);
-  &addSmallNcRnaSeq($datasetProperties, $projectName, $buildNumber, $nameForFileNames, $applicationType, $result);
+  &addChipChipTracks($result, $datasetProperties, $webservicesDir, $projectName, $buildNumber,$nameForFileNames, $applicationType, $organismAbbrev);
+  &addSmallNcRnaSeq($datasetProperties, $projectName, $buildNumber, $nameForFileNames, $applicationType, $result, $organismAbbrev);
 
-  &addLowComplexity($result, $datasetProps, $webservicesDir, $nameForFileNames, $projectName, $applicationType, $buildNumber);
+  &addLowComplexity($result, $datasetProps, $webservicesDir, $nameForFileNames, $projectName, $applicationType, $buildNumber, $organismAbbrev);
 
-  &addTandemRepeats($result, $datasetProps, $webservicesDir, $nameForFileNames, $projectName, $applicationType, $buildNumber);
-
+  &addTandemRepeats($result, $datasetProps, $webservicesDir, $nameForFileNames, $projectName, $applicationType, $buildNumber, $organismAbbrev);
+  &addRepeatMaskerRepeats($result, $datasetProps, $webservicesDir, $nameForFileNames, $projectName, $applicationType, $buildNumber, $organismAbbrev);
 
   &addESTs($result, $datasetProps, $webservicesDir, $nameForFileNames, $projectName, $applicationType, $buildNumber, $organismAbbrev);
 
-  &addOrfs($result, $datasetProps, $webservicesDir, $nameForFileNames, $projectName, $applicationType, $buildNumber);
+  &addOrfs($result, $datasetProps, $webservicesDir, $nameForFileNames, $projectName, $applicationType, $buildNumber, $organismAbbrev);
 
-  &addClonedInsertEnds($result, $datasetProps, $webservicesDir, $nameForFileNames, $projectName, $applicationType, $buildNumber);
+  &addClonedInsertEnds($result, $datasetProps, $webservicesDir, $nameForFileNames, $projectName, $applicationType, $buildNumber, $organismAbbrev);
 
-
+  &addAuxiliaryUtrAnnotations($result, $nameForFileNames, $projectName, $buildNumber, $applicationType, $organismAbbrev);
 
   &addProteinExpressionMassSpec($result, $datasetProperties, $nameForFileNames, $organismAbbrev, $projectName, $buildNumber, $applicationType, $webservicesDir);
   &addVCF($dbh, $result, $datasetProperties, $nameForFileNames, $organismAbbrev, $projectName, $buildNumber, $applicationType);
@@ -104,20 +108,20 @@ sub processOrganism {
       &addApolloGFF($dbh, $result, $organismAbbrev, $applicationType);
   }
 
-  &addMergedRnaSeq($result, $datasetProperties, $projectName, $nameForFileNames, $organismAbbrev, $buildNumber);
+  &addMergedRnaSeq($result, $datasetProperties, $projectName, $nameForFileNames, $organismAbbrev, $buildNumber, $applicationType);
 
-  &addLongReadRNASeq($result, $datasetProperties, $nameForFileNames, $webservicesDir, $projectName, $buildNumber, $applicationType);
+  &addLongReadRNASeq($result, $datasetProperties, $nameForFileNames, $webservicesDir, $projectName, $buildNumber, $applicationType, $organismAbbrev);
 
 
   # TODO:  need to set isReference 
   if($projectName eq 'FungiDB' && $isReference) {
-      &addAntismash($result, $nameForFileNames, $webservicesDir, $projectName, $applicationType, $buildNumber);
+      &addAntismash($result, $nameForFileNames, $webservicesDir, $projectName, $applicationType, $buildNumber, $organismAbbrev);
   }
 
 
   # other organism specific tracks
   if($organismAbbrev eq 'tcruCLBrenerEsmeraldo-like') {
-      &addCnvArray($result, $projectName, $applicationType, $webservicesDir, $nameForFileNames, $buildNumber);
+      &addCnvArray($result, $projectName, $applicationType, $webservicesDir, $nameForFileNames, $buildNumber, $organismAbbrev);
   }
   # TODO: Add back
   #if ($isAnnotated eq 'true'){
@@ -137,7 +141,10 @@ sub processOrganism {
   }
 
   my $orgPublicAbbrev = $strain{$organismAbbrev}->{public};
-  if ($isAnnotated eq 'true'){
+  if ($isAnnotated eq 'true' && $applicationType eq 'jbrowse2') {
+    &addJBrowse2GeneModels($result, $organismAbbrev, $projectName, $buildNumber, $nameForFileNames);
+  }
+  elsif ($isAnnotated eq 'true'){
     &addGenes($result, $orgPublicAbbrev, $projectName, $nameForFileNames);
     &addGeneDensity($result, $orgPublicAbbrev, $projectName, $nameForFileNames);
   }
@@ -165,7 +172,7 @@ sub addVCF {
 
   my $vcfDatasets = $datasetProperties->{vcffile} ? $datasetProperties->{vcffile} : {};
 
-  foreach my $dataset (keys %$vcfDatasets) {
+  foreach my $dataset (sort keys %$vcfDatasets) {
     next unless($dataset =~ /VCF/);
     my $experimentName = $dataset =~ m/${organismAbbrev}_(.+)_ebi_VCF_RSRC/;
     my $datasetDisplayName = $vcfDatasets->{$dataset}->{datasetDisplayName};
@@ -180,7 +187,7 @@ sub addVCF {
  	  $keyName =~ s/_/ /g;
 	  $keyName =~ s/\./ /g;
       #my $vcfUrl = "/a/service/jbrowse/store?data=" . uri_escape_utf8("${nameForFileNames}/vcf/${sampleName}/${vcfFileName}.vcf.gz");
-      my $relativePathToVcfFile = "${nameForFileNames}/vcf/${sampleName}/${vcfFileName}.vcf.gz";
+      my $relativePathToVcfFile = "${nameForFileNames}/prealigned/vcf/${sampleName}/${vcfFileName}.vcf.gz";
       my $alignment = ApiCommonModel::Model::JBrowseTrackConfig::VcfTrackConfig->new({
 												project_name => $projectName,
                                                                                                 build_number => $buildNumber,
@@ -191,6 +198,7 @@ sub addVCF {
                                                                                                 key => "$keyName SNPs from VCF",
                                                                                                 label => "${sampleName} SNPs",
                                                                                                 application_type => $applicationType,
+                                                                                                organism_abbrev => $organismAbbrev,
                                                                                                 attribution => $shortAttribution,
                                                                                                 summary => $summary,
                                                                                               })->getConfigurationObject();
@@ -214,73 +222,81 @@ sub addApolloGFF {
 
     my $track = ApiCommonModel::Model::JBrowseTrackConfig::ApolloGffTrackConfig->new({
                                                                                                 application_type => $applicationType,
+                                                                                                organism_abbrev => $organismAbbrev,
 												summary => $apolloDescription,
                                                                                               })->getConfigurationObject();
-    push @{$result->{tracks}}, $track;
+    push @{$result->{tracks}}, $track if($track);
   }
 }
 
 sub addMergedRnaSeq {
-  my ($result, $datasetProperties, $projectName, $nameForFileNames, $organismAbbrev, $buildNumber) = @_;
+  my ($result, $datasetProperties, $projectName, $nameForFileNames, $organismAbbrev, $buildNumber, $applicationType) = @_;
   my @urlArray;
-  my $genomeName;
+  my @multiUrls;
+  my $genomeName = $nameForFileNames;
 
+  my $bigwigBaseDir = "/var/www/Common/apiSiteFilesMirror/webServices/${projectName}/build-${buildNumber}/${nameForFileNames}/bulkrnaseq/bigwig";
+
+  # Only include datasets that are actually registered/public (present in
+  # datasetAndPresenterProps.conf, i.e. $datasetProperties->{rnaseq}) -- a
+  # directory existing under bulkrnaseq/bigwig does not by itself mean the
+  # dataset is meant to be user-visible; some are deliberately internal-only
+  # or superseded (see ToxoDB.xml's commented-out/internalDataset entries).
   my $rnaSeqDatasets = $datasetProperties->{rnaseq} ? $datasetProperties->{rnaseq} : {};
-  foreach my $dataset (keys %$rnaSeqDatasets) {
-    next unless($dataset =~ /rnaSeq/);
+  my @datasets = grep { -d "${bigwigBaseDir}/$_" } sort keys %$rnaSeqDatasets;
 
-    my @urlArrayProject;
-    my $experimentName = $dataset =~ m/${organismAbbrev}_(.+)_ebi_rnaSeq_RSRC/;
-    my $datasetDisplayName = $rnaSeqDatasets->{$dataset}->{datasetDisplayName};
-    my $summary = $rnaSeqDatasets->{$dataset}->{summary};
-    $summary =~ s/\n/ /g;
-    my $shortAttribution = $rnaSeqDatasets->{$dataset}->{shortAttribution};
-    my $keyName = $datasetDisplayName;
-    
-    $genomeName = ${nameForFileNames};
-      #my ($sampleName) = $sampleDataset;
-      my ($sampleName) = $dataset;
-      my ($bigwigFileName) = $sampleName =~ m/${organismAbbrev}_(.+)_ebi_rnaSeq_RSRC/;
-      my $keyName = $bigwigFileName;
-         $keyName =~ s/_/ /g;
-
-        my $bigWigRelativePath = "/var/www/Common/apiSiteFilesMirror/webServices/${projectName}/build-${buildNumber}/${nameForFileNames}/bulkrnaseq/bigwig/${sampleName}/mergedBigwigs/*";
-        my @bigwigFiles = glob($bigWigRelativePath);
-        my $shortAttribution = $rnaSeqDatasets->{$dataset}->{shortAttribution};
-        foreach(@bigwigFiles){
-                my $bigwigPath = $_;
-                my $bigwigName = (split '/', $bigwigPath)[-1];
-                my $shortBigwigName = $bigwigName;
-                my $shortBigwigName = substr($shortBigwigName,0, -3);
-                my $bigwigUrl = "/a/service/jbrowse/store?data=" . uri_escape_utf8("${nameForFileNames}/bulkrnaseq/bigwig/${sampleName}/mergedBigwigs/${bigwigName}");
-                my $template = { url=>${bigwigUrl}, name=> ${shortBigwigName}, color=> 'black' };
-                push (@urlArray, $template);
-                push (@urlArrayProject, $template);
-                }
+  foreach my $dataset (@datasets) {
+    my $bigWigRelativePath = "${bigwigBaseDir}/${dataset}/mergedBigwigs/*";
+    my @bigwigFiles = glob($bigWigRelativePath);
+    foreach (@bigwigFiles) {
+      my $bigwigName = (split '/', $_)[-1];
+      my $shortBigwigName = "${dataset}_" . substr($bigwigName, 0, -3);
+      my $bigwigUrl = "/a/service/jbrowse/store?data=" . uri_escape_utf8("${nameForFileNames}/bulkrnaseq/bigwig/${dataset}/mergedBigwigs/${bigwigName}");
+      push @urlArray, { url => $bigwigUrl, name => $shortBigwigName, color => 'black' };
+      push @multiUrls, { relative_path_to_file => "${nameForFileNames}/bulkrnaseq/bigwig/${dataset}/mergedBigwigs/${bigwigName}",
+                         name => $shortBigwigName, color => 'black' };
+    }
   }
-        ### Print out combinedRNAseq track for organism
-        my $arrayLength = @urlArray;
 
-    if ($arrayLength > 0){
-        my $alignment = {storeClass => "MultiBigWig/Store/SeqFeature/MultiBigWig",
-        urlTemplates => \@urlArray,
-        showTooltips => "true",
-        key => "${genomeName} combined RNAseq plot",
-        label => "${genomeName} combined RNAseq plot",
-        type  => "MultiBigWig/View/Track/MultiWiggle/MultiXYPlot",
-        category => "Transcriptomics",
-        autoscale => "local",
-        yScalePosition => "left",
-        style => {'height' => "40",
-        },
-                  metadata => {
-                    subcategory => "RNA-Seq",
-                    dataset => "Combined all RNA-Seq data for ${genomeName}",
-                    trackType => "Multi XY plot",
-                    alignment => "Unique", 
-                   },
-      };
-      push @{$result->{tracks}}, $alignment;
+  if (($applicationType || '') eq 'jbrowse2') {
+    return unless(@multiUrls);
+    my $track = ApiCommonModel::Model::JBrowseTrackConfig::MultiBigWigTrackConfig::XYLine->new({
+      application_type => $applicationType,
+      organism_abbrev  => $organismAbbrev,
+      project_name     => $projectName,
+      build_number     => $buildNumber,
+      multi_urls       => [sort { $a->{name} cmp $b->{name} } @multiUrls],
+      category         => "Transcriptomics",
+      subcategory      => "RNA-Seq",
+      label            => "Combined RNA-Seq",
+      dataset_name     => "Combined_RNA-Seq",
+      study_display_name => "Combined RNA-Seq",
+      has_alignment    => 0,
+    })->getConfigurationObject();
+    push @{$result->{tracks}}, $track if($track);
+    return;
+  }
+
+  if (@urlArray) {
+    my $alignment = {
+      storeClass     => "MultiBigWig/Store/SeqFeature/MultiBigWig",
+      urlTemplates   => \@urlArray,
+      showTooltips   => "true",
+      key            => "${genomeName} combined RNAseq plot",
+      label          => "${genomeName} combined RNAseq plot",
+      type           => "MultiBigWig/View/Track/MultiWiggle/MultiXYPlot",
+      category       => "Transcriptomics",
+      autoscale      => "local",
+      yScalePosition => "left",
+      style          => { height => "40" },
+      metadata       => {
+        subcategory => "RNA-Seq",
+        dataset     => "Combined all RNA-Seq data for ${genomeName}",
+        trackType   => "Multi XY plot",
+        alignment   => "Unique",
+      },
+    };
+    push @{$result->{tracks}}, $alignment;
   }
 }
 
@@ -290,7 +306,7 @@ sub addProteinExpressionMassSpec {
   my ($result, $datasetProperties, $nameForFileNames, $organismAbbrev, $projectName, $buildNumber, $applicationType, $datasetProps, $webservicesDir) = @_;
   my $proteinExpressionMassSpecDatasets = $datasetProperties->{protexpmassspec} ? $datasetProperties->{protexpmassspec} : {};
 
-  foreach my $dataset (keys %$proteinExpressionMassSpecDatasets) {
+  foreach my $dataset (sort keys %$proteinExpressionMassSpecDatasets) {
     next unless($dataset =~ /_massSpec_/);
 
     my $experimentName = $proteinExpressionMassSpecDatasets->{$dataset}->{name};
@@ -315,6 +331,7 @@ sub addProteinExpressionMassSpec {
 																																								 build_number => $buildNumber,
 																																								 relative_path_to_file => $relativePathToGffFile,
 																																								 application_type => $applicationType,
+																																								 organism_abbrev => $organismAbbrev,
 																																								 key => "${datasetDisplayName}  MS/MS Peptides  $shortAttribution",
 																																								 label => "${dataset}",
 																																								 dataset_name => $dataset,
@@ -322,6 +339,7 @@ sub addProteinExpressionMassSpec {
 																																								 study_display_name => $datasetDisplayName,
 																																								 summary => $summary,
 																																								 application_type => $applicationType,
+																																								 organism_abbrev => $organismAbbrev,
 																																								 dataset_presenter_id => $datasetPresenterId,
 																																								})->getConfigurationObject();
 
@@ -330,10 +348,10 @@ sub addProteinExpressionMassSpec {
 }
 
 sub addSmallNcRnaSeq {
-  my($datasetProperties, $projectName, $buildNumber, $nameForFileNames, $applicationType, $result) = @_;
+  my($datasetProperties, $projectName, $buildNumber, $nameForFileNames, $applicationType, $result, $organismAbbrev) = @_;
 
    my $smallNcRnaSeqDatasets = $datasetProperties->{smallncrnaseq} ? $datasetProperties->{smallncrnaseq} : {};
-   foreach my $dataset (keys %$smallNcRnaSeqDatasets){
+   foreach my $dataset (sort keys %$smallNcRnaSeqDatasets){
 
     next unless($dataset =~ /smallNcRna/);
 
@@ -363,6 +381,7 @@ sub addSmallNcRnaSeq {
                                                                                                 study_display_name => $datasetDisplayName,
                                                                                                 description => $summary,
                                                                                                 application_type => $applicationType,
+                                                                                                organism_abbrev => $organismAbbrev,
                                                                                                 summary => $summary,
                                                                                                 #url_template => $bamUrl,
                                                                                                 label => "$sampleName Small Non-coding RNAs",
@@ -374,7 +393,7 @@ sub addSmallNcRnaSeq {
 
 
 sub addLowComplexity {
-  my ($result, $datasetProperties, $webservicesDir, $nameForFileNames, $projectName, $applicationType, $buildNumber) = @_;
+  my ($result, $datasetProperties, $webservicesDir, $nameForFileNames, $projectName, $applicationType, $buildNumber, $organismAbbrev) = @_;
 
   my $track;
   my $relativePathToBedFile = "${nameForFileNames}/genomeAndProteome/bed/lowComplexity.bed.gz";
@@ -386,6 +405,7 @@ sub addLowComplexity {
 	 build_number => $buildNumber,
 	 relative_path_to_file => $relativePathToBedFile,
 	 application_type => $applicationType,
+	 organism_abbrev => $organismAbbrev,
 	 summary => $summary,
 	 key => "Low Complexity Regions",
 	 label => "Low Complexity Regions",
@@ -396,17 +416,18 @@ sub addLowComplexity {
 
 
 sub addTandemRepeats {
-  my ($result, $datasetProperties, $webservicesDir, $nameForFileNames, $projectName, $applicationType, $buildNumber) = @_;
+  my ($result, $datasetProperties, $webservicesDir, $nameForFileNames, $projectName, $applicationType, $buildNumber, $organismAbbrev) = @_;
 
   my $track;
   my $relativePathToBedFile = "${nameForFileNames}/genomeAndProteome/bed/tandemRepeats.bed.gz";
 
-  $track = ApiCommonModel::Model::JBrowseTrackConfig::TandemRepeatsTrackConfig->
+  $track = ApiCommonModel::Model::JBrowseTrackConfig::RepeatsTrackConfig->
     new({
 	 project_name => $projectName,
 	 build_number => $buildNumber,
 	 relative_path_to_file => $relativePathToBedFile,
 	 application_type => $applicationType,
+	 organism_abbrev => $organismAbbrev,
 	 key => "Tandem Repeats",
 	 label => "Tandem Repeats",
          subcategory => "Sequence composition, complexity and repeats",
@@ -415,12 +436,34 @@ sub addTandemRepeats {
    push @{$result->{tracks}}, $track if($track);
 }
 
+sub addRepeatMaskerRepeats {
+  my ($result, $datasetProperties, $webservicesDir, $nameForFileNames, $projectName, $applicationType, $buildNumber, $organismAbbrev) = @_;
+
+  my $track;
+  my $relativePathToBedFile = "${nameForFileNames}/genomeAndProteome/bed/blocked.seq.bed.gz";
+
+  $track = ApiCommonModel::Model::JBrowseTrackConfig::RepeatsTrackConfig->
+    new({
+	 project_name => $projectName,
+	 build_number => $buildNumber,
+	 relative_path_to_file => $relativePathToBedFile,
+	 application_type => $applicationType,
+	 organism_abbrev => $organismAbbrev,
+	 key => "RepeatMasker Repeats",
+	 label => "RepeatMasker Repeats",
+         subcategory => "Sequence composition, complexity and repeats",
+	})->getConfigurationObject();
+
+   push @{$result->{tracks}}, $track if($track);
+}
+
+
 sub addClonedInsertEnds {
-  my ($result, $datasetProperties, $webservicesDir, $nameForFileNames, $projectName, $applicationType, $buildNumber) = @_;
+  my ($result, $datasetProperties, $webservicesDir, $nameForFileNames, $projectName, $applicationType, $buildNumber, $organismAbbrev) = @_;
 
   my $clonedInsertEndsDatasets = $datasetProperties->{clonedinsertends} ? $datasetProperties->{clonedinsertends} : {};
 
-  foreach my $dataset (keys %$clonedInsertEndsDatasets){
+  foreach my $dataset (sort keys %$clonedInsertEndsDatasets){
     next unless($dataset =~ /clonedInsertEnds/);
 
     my $datasetName = $clonedInsertEndsDatasets->{$dataset}->{datasetName};
@@ -439,6 +482,7 @@ sub addClonedInsertEnds {
 	    build_number => $buildNumber,
 	    relative_path_to_file => $relativePathToGffFile,
 	    application_type => $applicationType,
+	    organism_abbrev => $organismAbbrev,
 	    key => $datasetDisplayName,
 	    label => $datasetDisplayName,
 	    subcategory => "Sequence assembly",
@@ -456,8 +500,11 @@ sub addESTs {
   my $track;
 
   my $estFilename = "ESTs.gff.gz";
- 
+
   my $relativePathToGffFile = "${nameForFileNames}/alignedTranscripts/gff/${estFilename}";
+  my $fullPathToGffFile = "${webservicesDir}/${projectName}/build-${buildNumber}/${relativePathToGffFile}";
+
+  return unless(-e $fullPathToGffFile);
 
   $track = ApiCommonModel::Model::JBrowseTrackConfig::EstTrackConfig->
     new({
@@ -465,6 +512,7 @@ sub addESTs {
          build_number => $buildNumber,
          relative_path_to_file => $relativePathToGffFile,
          application_type => $applicationType,
+         organism_abbrev => $organismAbbrev,
          key => "EST Alignments",
          label => "EST Alignments",
          subcategory => "BLAT and Blast Alignments",
@@ -474,12 +522,13 @@ sub addESTs {
 }
 
 sub addReferenceSequence {
-  my ($applicationType, $result, $nameForFileNames, $projectName, $buildNumber) = @_;
+  my ($applicationType, $result, $nameForFileNames, $projectName, $buildNumber, $organismAbbrev) = @_;
 
   my $relativePathToFastaFile = "/a/service/jbrowse/store?data=" . $nameForFileNames . "/genomeAndProteome/fasta/genome.fasta";
 
   my $track = ApiCommonModel::Model::JBrowseTrackConfig::ReferenceSequenceTrackConfig->new({
     application_type      => $applicationType,
+    organism_abbrev => $organismAbbrev,
     project_name          => $projectName,
     build_number          => $buildNumber,
     relative_path_to_file => $relativePathToFastaFile,
@@ -491,7 +540,7 @@ sub addReferenceSequence {
 }
 
 sub addCentromere {
-  my ($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber) = @_;
+  my ($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber, $organismAbbrev) = @_;
   my $hasCentromere = $datasetProps->{hasCentromere} ? $datasetProps->{hasCentromere} : {};
   if($hasCentromere == 1) {
     my $relativePathToGffFile = "${nameForFileNames}/genomeBrowser/gff/centromere.gff.gz";
@@ -500,6 +549,7 @@ sub addCentromere {
                                                                                         build_number => $buildNumber,
                                                                                         relative_path_to_file => $relativePathToGffFile,
                                                                                         application_type => $applicationType,
+                                                                                        organism_abbrev => $organismAbbrev,
                                                                                       })->getConfigurationObject();
     push @{$result->{tracks}}, $track;
   };
@@ -507,7 +557,7 @@ sub addCentromere {
 
 
 sub addTransposableElements {
-  my ($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber) = @_;
+  my ($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber, $organismAbbrev) = @_;
   my $hasTransposableElements = $datasetProps->{hasTransposableElements} ? $datasetProps->{hasTransposableElements} : 0;
   if($hasTransposableElements == 1) {
     my $relativePathToGffFile = "${nameForFileNames}/genomeBrowser/gff/transposableElements.gff.gz";
@@ -516,6 +566,7 @@ sub addTransposableElements {
                                                                                        build_number          => $buildNumber,
                                                                                        relative_path_to_file => $relativePathToGffFile,
                                                                                        application_type      => $applicationType,
+                                                                                       organism_abbrev => $organismAbbrev,
                                                                                      })->getConfigurationObject();
     push @{$result->{tracks}}, $track;
   }
@@ -523,7 +574,7 @@ sub addTransposableElements {
 
 
 sub addMicrosatelliteSts {
-  my ($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber) = @_;
+  my ($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber, $organismAbbrev) = @_;
   my $hasMicrosatelliteSts = $datasetProps->{hasMicrosatelliteSts} ? $datasetProps->{hasMicrosatelliteSts} : 0;
   if($hasMicrosatelliteSts == 1) {
     my $relativePathToGffFile = "${nameForFileNames}/genomeBrowser/gff/microsatelliteSts.gff.gz";
@@ -532,6 +583,7 @@ sub addMicrosatelliteSts {
                                                                                                build_number          => $buildNumber,
                                                                                                relative_path_to_file => $relativePathToGffFile,
                                                                                                application_type      => $applicationType,
+                                                                                               organism_abbrev => $organismAbbrev,
                                                                                              })->getConfigurationObject();
     push @{$result->{tracks}}, $track;
   }
@@ -539,7 +591,7 @@ sub addMicrosatelliteSts {
 
 
 sub addHaplotypeBlock {
-  my ($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber) = @_;
+  my ($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber, $organismAbbrev) = @_;
   my $hasHaplotypeBlock = $datasetProps->{hasHaplotypeBlock} ? $datasetProps->{hasHaplotypeBlock} : 0;
   if($hasHaplotypeBlock == 1) {
     my $relativePathToGffFile = "${nameForFileNames}/genomeBrowser/gff/haplotypeBlock.gff.gz";
@@ -548,6 +600,7 @@ sub addHaplotypeBlock {
                                                                                             build_number          => $buildNumber,
                                                                                             relative_path_to_file => $relativePathToGffFile,
                                                                                             application_type      => $applicationType,
+                                                                                            organism_abbrev => $organismAbbrev,
                                                                                           })->getConfigurationObject();
     push @{$result->{tracks}}, $track;
   }
@@ -555,7 +608,7 @@ sub addHaplotypeBlock {
 
 
 sub addFeatureBindingSite {
-  my ($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber) = @_;
+  my ($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber, $organismAbbrev) = @_;
   my $hasFeatureBindingSite = $datasetProps->{hasFeatureBindingSite} ? $datasetProps->{hasFeatureBindingSite} : 0;
   if($hasFeatureBindingSite == 1) {
     my $relativePathToGffFile = "${nameForFileNames}/genomeBrowser/gff/featureBindingSite.gff.gz";
@@ -564,6 +617,7 @@ sub addFeatureBindingSite {
                                                                                           build_number          => $buildNumber,
                                                                                           relative_path_to_file => $relativePathToGffFile,
                                                                                           application_type      => $applicationType,
+                                                                                          organism_abbrev => $organismAbbrev,
                                                                                         })->getConfigurationObject();
     push @{$result->{tracks}}, $track;
   }
@@ -571,18 +625,44 @@ sub addFeatureBindingSite {
 
 
 sub addScaffolds {
-  my ($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber) = @_;
+  my ($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber, $organismAbbrev) = @_;
   my $hasScaffold = $datasetProps->{hasScaffoldGenome} ? $datasetProps->{hasScaffoldGenome} : 0;
   if($hasScaffold == 1) {
     my $relativePathToGffFile = "${nameForFileNames}/genomeBrowser/gff/scaffoldGenome.gff.gz";
     my $track = ApiCommonModel::Model::JBrowseTrackConfig::ScaffoldsTrackConfig->new({
       application_type      => $applicationType,
+      organism_abbrev => $organismAbbrev,
       project_name          => $projectName,
       build_number          => $buildNumber,
       relative_path_to_file => $relativePathToGffFile,
     })->getConfigurationObject();
     push @{$result->{tracks}}, $track;
   }
+}
+
+# One gene-model track on the genome assembly. JBrowse 1's separate gene density track has
+# no v5 counterpart: the feature display gates dense regions itself.
+sub addJBrowse2GeneModels {
+  my ($result, $organismAbbrev, $projectName, $buildNumber, $nameForFileNames) = @_;
+
+  my %common = (application_type => 'jbrowse2', project_name => $projectName, build_number => $buildNumber);
+  my $store = ApiCommonModel::Model::JBrowseTrackConfig::GFFStore->new({
+    %common, relative_path_to_file => "${nameForFileNames}/genomeAndProteome/gff/annotated_transcripts.gff.gz"});
+
+  my $track = ApiCommonModel::Model::JBrowseTrackConfig::TrackConfig->new({
+    %common,
+    organism_abbrev => $organismAbbrev,
+    store           => $store,
+    label           => "GeneModels",
+    id              => "Annotated Transcripts",
+    category        => "Gene Models",
+    subcategory     => "Transcripts",
+    # Noncoding genes lightgrey and UTRs grey: JBrowse 1's synteny gene colours, not the gene track's white UTRs.
+    jbrowse2_color     => ApiCommonModel::Model::JBrowseTrackConfig::TrackConfig->veupathJexl('veupathProcessedTranscriptColor', 'lightgrey'),
+    jbrowse2_utr_color => 'grey',
+  })->getConfigurationObject();
+
+  push @{$result->{tracks}}, $track if($track);
 }
 
 sub addGenes {
@@ -617,7 +697,7 @@ sub addGenes {
  	       onClick => {
 		   action => "iframeDialog",
 		   hideIframeDialogUrl => JSON::true,
-		   url => "/a/app/embed-record/gene/{id}?tables=GeneTranscripts,GOTerms,PubMed",
+		   url => "/a/app/embed-record/gene/{id}?tables=GeneTranscripts,TranscriptDetails,GOTerms,PubMed",
 	       },
   };
   push (@{$result->{tracks}}, $track);
@@ -661,7 +741,8 @@ sub addSynteny {
                RIGHT JOIN (select * from APIDBTUNING.GBROWSETRACKSORGANISM where type = 'synteny' ) gt
                 ON oa.ORGANISM_NAME = gt.organism
             where oa.ORGANISM_NAME = otr.organism
-            and oa.IS_ANNOTATED_GENOME = 1";
+            and oa.IS_ANNOTATED_GENOME = 1
+            order by oa.internal_abbrev";
 
   my $hasSyntenyTracks = 0;
 
@@ -833,28 +914,61 @@ sub makeTreeNode {
 }
 
 
-sub addUnifiedSnp {
-  my ($datasetProps, $applicationType, $result) = @_;
-    my $hasSnp = $datasetProps->{hasSnp} ? $datasetProps->{hasSnp} : {};
-        if($hasSnp == 1) {
-#    my $projectUrl = lc($projectName) . "\.org";
+# The dnaseq pipeline's merged annotated VCF: one call set per organism, merged across every
+# DNASeq experiment. This is the JBrowse face of the Variant record, and it replaces the
+# "SNPs by coding potential" unified SNP track that used to be emitted here (backed by the
+# SNP:Population REST feature, part of the SNP infrastructure the Variant record supersedes;
+# already unreachable, since no organism in build 71 set the hasSnp property that gated it).
+#
+# It lives on this ORGANISM-SPECIFIC endpoint rather than the dnaseq one for two reasons.
+# It is a per-organism file, so it never belonged in a per-dataset loop. And the gene page's
+# SNP links use the geneticVariationTracks set, which includes this endpoint's ~100 tracks
+# but not dnaseq's ~1600 - putting the VCF here means those links no longer load and parse
+# every per-sample coverage and density track just to draw variants.
+sub addMergedShortVariants {
+  my ($applicationType, $result, $nameForFileNames, $projectName, $buildNumber, $webservicesDir, $organismAbbrev) = @_;
 
-    my $snpTrack = ApiCommonModel::Model::JBrowseTrackConfig::UnifiedSnpTrackConfig->new({application_type => $applicationType,
-											  #project_url => $projectUrl,
-											  })->getConfigurationObject();
-		
-    push @{$result->{tracks}}, $snpTrack;
-  };
+  my $relativePathToVcfFile = "$nameForFileNames/dnaseq/vcf/merged.ann.vcf.gz";
+
+  # Not every organism has a merged call set; absence is normal and silent.
+  return unless(-e "$webservicesDir/$projectName/build-$buildNumber/$relativePathToVcfFile");
+
+  my $track = ApiCommonModel::Model::JBrowseTrackConfig::VariantTrackConfig->new({
+    project_name          => $projectName,
+    build_number          => $buildNumber,
+    application_type      => $applicationType,
+    organism_abbrev => $organismAbbrev,
+    organism_abbrev       => $organismAbbrev,
+    relative_path_to_file => $relativePathToVcfFile,
+    key                   => "Short Variants (SNPs and Indels) - DNA-Seq Samples within Organism",
+    label                 => "${organismAbbrev}_dnaseq_merged_short_variants",
+    study_display_name    => "All DNA-Seq samples",
+    # Doubles as the legend: shape and colour - set by VariantTrackConfig, not here - are
+    # the only channels distinguishing variant type and effect on screen.
+    summary               => "Single nucleotide variants and short indels called across "
+                           . "every DNA-Seq sample for this organism, merged into one "
+                           . "annotated call set. Substitutions are drawn as diamonds and "
+                           . "indels as boxes. Colour shows the most severe predicted "
+                           . "effect: red = truncation or stop gained, purple = "
+                           . "non-synonymous, green = synonymous, blue = intron or other.",
+    # Empty rather than undef on purpose: getMetadata uri_unescapes attribution
+    # unconditionally, and an undef there warns - which, because the service merges this
+    # process's stderr into its stdout, would corrupt the JSON response.
+    attribution           => "",
+  })->getConfigurationObject();
+
+  push @{$result->{tracks}}, $track if($track);
 }
 
 
 sub addUnifiedMassSpec {
-  my ($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber) = @_;
+  my ($datasetProps, $applicationType, $result, $nameForFileNames, $projectName, $buildNumber, $organismAbbrev) = @_;
   my $hasMassSpec = $datasetProps->{hasUnifiedGenomicMassSpec} ? $datasetProps->{hasUnifiedGenomicMassSpec} : 0;
   if($hasMassSpec == 1) {
     my $relativePathToGffFile = "${nameForFileNames}/genomeBrowser/gff/unifiedGenomicMassSpec.gff.gz";
     my $unifiedMassSpecTrack = ApiCommonModel::Model::JBrowseTrackConfig::UnifiedMassSpecTrackConfig->new({
       application_type      => $applicationType,
+      organism_abbrev => $organismAbbrev,
       project_name          => $projectName,
       build_number          => $buildNumber,
       relative_path_to_file => $relativePathToGffFile,
@@ -866,9 +980,9 @@ sub addUnifiedMassSpec {
 
 
 sub addChipChipTracks {
-  my ($result, $datasetProperties, $webservicesDir, $projectName, $buildNumber, $nameForFileNames, $applicationType) = @_;
+  my ($result, $datasetProperties, $webservicesDir, $projectName, $buildNumber, $nameForFileNames, $applicationType, $organismAbbrev) = @_;
 
-  my $chipChipSeqDatasets = $datasetProperties->{chipchip} ? $datasetProperties->{chipchip} : {};
+  my $chipChipDatasets = $datasetProperties->{chipchip} ? $datasetProperties->{chipchip} : {};
 
   # get sample names for each dataset
   my $dataFile = "/var/www/Common/apiSiteFilesMirror/webServices/$projectName/build-${buildNumber}/${nameForFileNames}/genomeBrowser/config/jbrowse.conf";
@@ -893,29 +1007,30 @@ sub addChipChipTracks {
   #print Dumper \%cc_data;
 
   # get data from auto_generated prop file
-  foreach my $dataset (keys %$chipChipSeqDatasets){
+  foreach my $dataset (sort keys %$chipChipDatasets){
     next unless($dataset =~ /chipChipExper/);
 
     foreach my $sample (@{$cc_data{$dataset}}) { # for each
-      my @peakTracks = &makeChipChipPeak($result, $datasetProperties, $webservicesDir, $projectName, $buildNumber, $nameForFileNames, $applicationType, $sample, $dataset);
-      push @{$result->{tracks}}, @peakTracks;
-
-      my @smoothedTracks = &makeChipChipSmoothed($result, $datasetProperties, $webservicesDir, $projectName, $buildNumber, $nameForFileNames, $applicationType, $sample, $dataset);
-      push @{$result->{tracks}}, @smoothedTracks;
+      # These two push their track onto $result->{tracks} themselves.  Their
+      # last statement is that push, so they return its value -- the new array
+      # length -- and pushing that here appended a bare integer after every
+      # ChIP-chip track (56 of them for tgonME49, 28 for pfal3D7).
+      &makeChipChipPeak($result, $datasetProperties, $webservicesDir, $projectName, $buildNumber, $nameForFileNames, $applicationType, $sample, $dataset, $organismAbbrev);
+      &makeChipChipSmoothed($result, $datasetProperties, $webservicesDir, $projectName, $buildNumber, $nameForFileNames, $applicationType, $sample, $dataset, $organismAbbrev);
     }
   }
 }
 
 
 sub makeChipChipPeak {
-  my ($result, $datasetProperties, $webservicesDir, $projectName, $buildNumber, $nameForFileNames, $applicationType, $sample, $dataset) = @_;
-  my $chipChipSeqDatasets = $datasetProperties->{chipchip};
-  my $datasetName = $chipChipSeqDatasets->{$dataset}->{datasetName};
-  my $datasetDisplayName = $chipChipSeqDatasets->{$dataset}->{datasetDisplayName};
-  my $datasetPresenterId = $chipChipSeqDatasets->{$dataset}->{datasetPresenterId};
-  my $summary = $chipChipSeqDatasets->{$dataset}->{summary};
+  my ($result, $datasetProperties, $webservicesDir, $projectName, $buildNumber, $nameForFileNames, $applicationType, $sample, $dataset, $organismAbbrev) = @_;
+  my $chipChipDatasets = $datasetProperties->{chipchip};
+  my $datasetName = $chipChipDatasets->{$dataset}->{datasetName};
+  my $datasetDisplayName = $chipChipDatasets->{$dataset}->{datasetDisplayName};
+  my $datasetPresenterId = $chipChipDatasets->{$dataset}->{datasetPresenterId};
+  my $summary = $chipChipDatasets->{$dataset}->{summary};
   $summary =~ s/\n/ /g;
-  my $shortAttribution = $chipChipSeqDatasets->{$dataset}->{shortAttribution}; 
+  my $shortAttribution = $chipChipDatasets->{$dataset}->{shortAttribution}; 
 
   my $cutoff = $datasetProperties->{$dataset}->{cutoff} || 0;
   my $colorFunction = $cutoff ? "colorSegmentByScore" : "chipColor";
@@ -928,6 +1043,7 @@ sub makeChipChipPeak {
 										       attribution => $shortAttribution,
 										       description => $summary,
 										       application_type => $applicationType,
+										       organism_abbrev => $organismAbbrev,
 										       label => "$sample - peaks",
 										       key => "$sample - peaks",
 										       dataset_presenter_id => $datasetPresenterId,
@@ -942,14 +1058,14 @@ sub makeChipChipPeak {
 }
 
 sub makeChipChipSmoothed {
-  my ($result, $datasetProperties, $webservicesDir, $projectName, $buildNumber, $nameForFileNames, $applicationType, $sample, $dataset) = @_;
-  my $chipChipSeqDatasets = $datasetProperties->{chipchip};
-  my $datasetName = $chipChipSeqDatasets->{$dataset}->{datasetName};
-  my $datasetDisplayName = $chipChipSeqDatasets->{$dataset}->{datasetDisplayName};
-  my $datasetPresenterId = $chipChipSeqDatasets->{$dataset}->{presenterId};
-  my $summary = $chipChipSeqDatasets->{$dataset}->{summary};
+  my ($result, $datasetProperties, $webservicesDir, $projectName, $buildNumber, $nameForFileNames, $applicationType, $sample, $dataset, $organismAbbrev) = @_;
+  my $chipChipDatasets = $datasetProperties->{chipchip};
+  my $datasetName = $chipChipDatasets->{$dataset}->{datasetName};
+  my $datasetDisplayName = $chipChipDatasets->{$dataset}->{datasetDisplayName};
+  my $datasetPresenterId = $chipChipDatasets->{$dataset}->{presenterId};
+  my $summary = $chipChipDatasets->{$dataset}->{summary};
   $summary =~ s/\n/ /g;
-  my $shortAttribution = $chipChipSeqDatasets->{$dataset}->{shortAttribution};
+  my $shortAttribution = $chipChipDatasets->{$dataset}->{shortAttribution};
   #print Dumper "SMOOTHED nameForFileNames $nameForFileNames";
   my $relativePath = "${nameForFileNames}/chipChip/bigwig/${datasetName}/${sample}.bw";
 
@@ -960,6 +1076,7 @@ sub makeChipChipSmoothed {
 											      study_display_name => $datasetDisplayName,
 											      description => $summary,
 											      application_type => $applicationType,
+											      organism_abbrev => $organismAbbrev,
 											      label => "$sample - smoothed",
 											      key => "$sample - smoothed",
 											      summary => $summary,
@@ -974,7 +1091,7 @@ sub makeChipChipSmoothed {
 
 
 sub addCnvArray {
-  my ($result, $projectName, $applicationType, $webservicesDir, $nameForFileNames, $buildNumber) = @_;
+  my ($result, $projectName, $applicationType, $webservicesDir, $nameForFileNames, $buildNumber, $organismAbbrev) = @_;
 
   my $datasetName = 'tcruCLBrenerEsmeraldo-like_cghArrayExper_Tarelton_GSE23576_CNV_RSRC';
   my $bigwigDir = "${webservicesDir}/${projectName}/build-${buildNumber}/${nameForFileNames}/cghArray/bigwig/${datasetName}";
@@ -993,6 +1110,7 @@ sub addCnvArray {
                                                                                     study_display_name    => "Comparative Genomic Hybridizations of 33 strains",
                                                                                     description           => $summary,
                                                                                     application_type      => $applicationType,
+                                                                                    organism_abbrev => $organismAbbrev,
                                                                                     name                  => $sample,
                                                                                     label                 => $sample,
                                                                                     key                   => $sample,
@@ -1010,6 +1128,10 @@ my ($result, $datasetProperties, $nameForFileNames, $organismAbbrev, $projectNam
     my $proteinAlignTrack;
 
     my $relativePathToGffFile = "${nameForFileNames}/genomeAndProteome/gff/nrProteinToGenome.gff.gz";
+    my $fullPathToGffFile = "${webservicesDir}/${projectName}/build-${buildNumber}/${relativePathToGffFile}";
+
+    return unless(-e $fullPathToGffFile);
+
     my $methodDescription = "<p>NCBI's non redundant collection of proteins (nr) was filtered for deflines matching the Genus of this sequence.  These proteins were aligned using <a href='https://www.ebi.ac.uk/about/vertebrate-genomics/software/exonerate'>exonerate</a>. (protein to genomic sequence)</p>";
 
     $proteinAlignTrack = ApiCommonModel::Model::JBrowseTrackConfig::NrdbProteinTrackConfig->new({
@@ -1017,6 +1139,7 @@ my ($result, $datasetProperties, $nameForFileNames, $organismAbbrev, $projectNam
                                                                                                 build_number => $buildNumber,
                                                                                                 relative_path_to_file => $relativePathToGffFile,
                                                                                                  application_type => $applicationType,
+                                                                                                 organism_abbrev => $organismAbbrev,
                                                                                                  summary => $methodDescription,
                                                                                                 })->getConfigurationObject();
     push @{$result->{tracks}}, $proteinAlignTrack;
@@ -1075,22 +1198,58 @@ my ($result, $datasetProperties, $nameForFileNames, $organismAbbrev, $projectNam
 # }
 
 sub addOrfs {
-  my ($result, $datasetProps, $webservicesDir, $nameForFileNames, $projectName, $applicationType, $buildNumber) = @_;
+  my ($result, $datasetProps, $webservicesDir, $nameForFileNames, $projectName, $applicationType, $buildNumber, $organismAbbrev) = @_;
 	my $relativePathToGffFile = "${nameForFileNames}/genomeAndProteome/gff/Orf50.gff.gz";
 
 	my $track = ApiCommonModel::Model::JBrowseTrackConfig::OrfTrackConfig->new({
 																																							project_name => $projectName,
 																																							build_number => $buildNumber,
 																																							relative_path_to_file => $relativePathToGffFile,
-																																							application_type => $applicationType
+																																							application_type => $applicationType,
+																																							organism_abbrev => $organismAbbrev
 																																						 })->getConfigurationObject();
 
 	push @{$result->{tracks}}, $track;
 }
 
 
+sub addAuxiliaryUtrAnnotations {
+  my ($result, $nameForFileNames, $projectName, $buildNumber, $applicationType, $organismAbbrev) = @_;
+
+  my $auxiliaryDir = "/var/www/Common/apiSiteFilesMirror/auxiliary/TriTrypDB/UTR_annotations";
+
+  foreach my $gffFile (glob("${auxiliaryDir}/${nameForFileNames}*_jbrowse.gff.gz")) {
+    my $basename = (split '/', $gffFile)[-1];
+
+    my $displayName = $basename;
+    $displayName =~ s/^${nameForFileNames}_//;
+    $displayName =~ s/_jbrowse\.gff\.gz$//;
+    $displayName =~ s/_/ /g;
+
+    my $label = $basename;
+    $label =~ s/_jbrowse\.gff\.gz$//;
+
+    my $relativePathToFile = "TriTrypDB/UTR_annotations/${basename}";
+
+    my $track = ApiCommonModel::Model::JBrowseTrackConfig::AuxiliaryGffTrackConfig->new({
+      project_name          => $projectName,
+      build_number          => $buildNumber,
+      relative_path_to_file => $relativePathToFile,
+      application_type      => $applicationType,
+      organism_abbrev => $organismAbbrev,
+      key                   => $displayName,
+      label                 => $label,
+      category              => "Gene Models",
+      subcategory           => "UTR Annotations",
+    })->getConfigurationObject();
+
+    push @{$result->{tracks}}, $track if $track;
+  }
+}
+
+
 sub addAntismash {
-  my ($result, $nameForFileNames, $webservicesDir, $projectName, $applicationType, $buildNumber) = @_;
+  my ($result, $nameForFileNames, $webservicesDir, $projectName, $applicationType, $buildNumber, $organismAbbrev) = @_;
 
   # These reference genomes returned no result for antismash so no track should be shown
   my %excludeOrganisms = ("AastaciAPO3" => 1,
@@ -1119,7 +1278,11 @@ sub addAntismash {
       );
 
   return if($excludeOrganisms{$nameForFileNames});
-  my $relativePathToGffFile = "${nameForFileNames}/genomeAndProteome/gff/sorted.gff.gz";
+  my $relativePathToGffFile = "${nameForFileNames}/genomeAndProteome/gff/antismash.gff.gz";
+
+  # The file was sorted.gff.gz through build-70; skip the track rather than
+  # serve a broken one if it is missing or renamed again.
+  return unless -s "${webservicesDir}/${projectName}/build-${buildNumber}/${relativePathToGffFile}";
 
   my $summary = "Secondary metabolite gene clusters as predicted using antiSmash version 7.1 under default parameters";
 
@@ -1128,6 +1291,7 @@ sub addAntismash {
 											     build_number => $buildNumber,
 											     relative_path_to_file => $relativePathToGffFile,
 											     application_type => $applicationType,
+											     organism_abbrev => $organismAbbrev,
 											     summary => $summary,
 											     gene_legend => "<img src='https://microscope.readthedocs.io/en/stable/_images/antiSMASH7_colorcode_features.png'/>",
 											     region_legend => "<img src='/a/images/antismash_cluster_colors.png'  height='250' width='250' align=left/>",
@@ -1139,11 +1303,11 @@ sub addAntismash {
 }
 
 sub addLongReadRNASeq {
-  my ($result, $datasetProperties, $nameForFileNames, $webservicesDir, $projectName, $buildNumber, $applicationType) = @_;
+  my ($result, $datasetProperties, $nameForFileNames, $webservicesDir, $projectName, $buildNumber, $applicationType, $organismAbbrev) = @_;
 
    my $LongReadRnaSeqDatasets = $datasetProperties->{longreadrnaseq} ? $datasetProperties->{longreadrnaseq} : {};
 
-   foreach my $dataset (keys %$LongReadRnaSeqDatasets){
+   foreach my $dataset (sort keys %$LongReadRnaSeqDatasets){
     next unless($dataset =~ /nanopore_longReadRnaSeq/);
 
 
@@ -1166,6 +1330,7 @@ sub addLongReadRNASeq {
                                                                                                 build_number => $buildNumber,
                                                                                                 relative_path_to_file => $relativePathToGffFile,
                                                                                                 application_type => $applicationType,
+                                                                                                organism_abbrev => $organismAbbrev,
                                                                                                 key => "${datasetDisplayName} all models",
                                                                                                 label => "${datasetName}_all_models",
 												summary => $summary,
@@ -1180,6 +1345,7 @@ sub addLongReadRNASeq {
                                                                                                 build_number => $buildNumber,
                                                                                                 relative_path_to_file => $relativePathToGffFile,
                                                                                                 application_type => $applicationType,
+                                                                                                organism_abbrev => $organismAbbrev,
                                                                                                 key => "${datasetDisplayName} high confidence models (> 5 supporting reads)",
                                                                                                 label => "${datasetName}_high_confidence_models",
                                                                                                 summary => $summary,
@@ -1210,6 +1376,7 @@ sub addLongReadRNASeq {
                                                                                                 build_number => $buildNumber,
                                                                                                 relative_path_to_file => $relativePathToBamFile,
 												application_type => $applicationType,
+												organism_abbrev => $organismAbbrev,
 												key => "${sampleDisplayName} long read RNA-Seq",
 												label => "${sampleDisplayName} long read RNA-Seq",
 												type => "JBrowse/View/Track/Alignments2",

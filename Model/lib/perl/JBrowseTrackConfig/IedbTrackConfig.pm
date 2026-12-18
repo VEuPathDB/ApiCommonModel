@@ -32,7 +32,7 @@ sub new {
 	$store->setQueryParamsHash($args->{query_params});
     }
     else {
-        # TODO
+        $store = ApiCommonModel::Model::JBrowseTrackConfig::GFFStore->new($args);
     }
 
     $self->setStore($store);
@@ -44,6 +44,8 @@ sub new {
     $self->setOnClickContent($detailsFunction);
     $self->setViewDetailsContent($detailsFunction);
     #$self->setDisplayMode("compact");
+
+    $self->setJBrowse2Color($self->veupathJexl('veupathIedbColor'));
 
     return $self;
 }

@@ -4,13 +4,10 @@
   <!-- note: if you change the 5 above you must change two "five"s below -->
   <constant name="maxRecommendedMessage"><![CDATA[
         <p>
-          You are selecting more than five organisms.
+          <b>Please select five or fewer organisms where possible.</b>
         </p>
         <p>
           Selecting a large number of organisms may impact performance and make results harder to interpret.
-        </p>
-        <p>
-          <b>Please select five or fewer organisms where possible.</b>
         </p>
         <p>
           For the best experience, use <i>My Organism Preferences</i> in the page header to focus on the organisms you care about most.
@@ -24,6 +21,13 @@
   <paramSet name="organismParams">
 
     <stringParam name="organismSite" visible="false" number="false">
+    </stringParam>
+
+    <!-- Hidden, generic org-abbrev holder. Used to prune org_abbrev-partitioned
+         webready tables. Set per-question via a paramRef default (e.g. a dataset
+         template's ${organismAbbrev}). -->
+    <stringParam name="organismAbbrev" visible="false" number="false">
+      <help>Organism abbreviation (webready partition key).</help>
     </stringParam>
 
     <!-- UNUSED, keep as an example
@@ -227,25 +231,6 @@
 
     </flatVocabParam>
 
-    <flatVocabParam name="organismSinglePickCnv"
-                    queryRef="organismVQ.CNV"
-                    prompt="Organism"
-                    multiPick="false"
-                    quote="true"
-                    includeProjects="AmoebaDB,CryptoDB,PlasmoDB,ToxoDB,TriTrypDB,FungiDB,UniDB">
-      <noTranslation value="true"/>
-      <help>
-        Select the organism you wish to query against.
-      </help>
-      <suggest includeProjects="CryptoDB" default="Cryptosporidium parvum Iowa II"/>
-      <suggest includeProjects="PlasmoDB" default="Plasmodium falciparum 3D7"/>
-      <suggest includeProjects="ToxoDB" default="Toxoplasma gondii ME49"/>
-      <suggest includeProjects="TriTrypDB" default="Leishmania infantum JPCM5"/>
-      <propertyList name="organismProperties">
-        <value>showOnlyPreferredOrganisms</value>
-      </propertyList>
-    </flatVocabParam>
-
         <flatVocabParam name="organismSinglePick"
                       queryRef="organismVQ.withGenes"
                       prompt="Organism"
@@ -309,7 +294,7 @@
           </propertyList>
     </flatVocabParam>
 
-        <flatVocabParam name="org_with_nonnuclear_genes" includeProjects="AmoebaDB,PlasmoDB,ToxoDB,EuPathDB,FungiDB,HostDB,PiroplasmaDB,VectorBase,UniDB"
+        <flatVocabParam name="org_with_nonnuclear_genes" includeProjects="AmoebaDB,PlasmoDB,ToxoDB,EuPathDB,FungiDB,HostDB,PiroplasmaDB,VectorBase,HelminthDB,UniDB"
 			queryRef="organismVQ.OrgsWithNonNuclearGenes"
 			prompt="Organism">
  	  <help>
@@ -382,7 +367,7 @@
           </propertyList>
     </flatVocabParam>
 
-    <flatVocabParam name="organismsWithSingleCell" includeProjects="TriTrypDB,PlasmoDB,PiroplasmaDB,ToxoDB,HostDB,CryptoDB,UniDB"
+    <flatVocabParam name="organismsWithSingleCell" includeProjects="VectorBase,TriTrypDB,PlasmoDB,PiroplasmaDB,ToxoDB,HostDB,CryptoDB,UniDB"
         queryRef="organismVQ.WithSingleCell"
         prompt="Organism"
         multiPick="false"
@@ -495,10 +480,9 @@
       <sql>
         WITH FilterQuery AS (
         select organism_name as organism, public_abbrev as org_abbrev , rnaseqcount
-        from apidbtuning.organismattributes 
-        where project_id not in ('TriTrypDB', 'HostDB', 'VectorBase')
-        and rnaseqcount > 1
-        and project_id = '@PROJECT_ID@' or 'UniDB' = '@PROJECT_ID@'
+        from apidbtuning.organismattributes
+        where rnaseqcount > 1
+        and (project_id = '@PROJECT_ID@' or 'UniDB' = '@PROJECT_ID@')
         )
         /* end filter query */
         SELECT DISTINCT term, parentTerm, string_agg(trim(fq.org_abbrev), ', ') AS internal
@@ -517,7 +501,7 @@
     <!-- with chromosomes -->
     <!--===================================================================-->
 
-    <sqlQuery name="withChromosomes" excludeProjects="SchistoDB,EuPathDB">
+    <sqlQuery name="withChromosomes" excludeProjects="EuPathDB">
       <column name="internal"/>
       <column name="term"/>
       <sql>
@@ -532,30 +516,53 @@
 
 
 
-    <!-- CNV -->
+    <!-- Organisms with GENE copy-number data. Used by GenesByCopyNumber and
+         GenesByCopyNumberComparison, which join both CNV tables, so an organism must
+         appear in the gene table to be useful to them.
 
-    <sqlQuery name="CNV" includeProjects="AmoebaDB,CryptoDB,PlasmoDB,ToxoDB,TriTrypDB,FungiDB,UniDB">
+         term is the SCIENTIFIC NAME, which is the value that actually matters: consumers
+         set noTranslation="true", so $$organismSinglePick$$ interpolates the term, and both
+         VariantVQ.EdaSampleTableSuffix (tn.name = ...) and these tables' organism column
+         hold that name. internal is set to the same string only so the two columns agree;
+         nothing reads it. The organismVQ.CNV query this replaces returned
+         string_agg(o.abbrev) as internal AND had no usable term, which is part of why
+         nothing downstream lined up.
+
+         The project predicate is the file's standard idiom and is load-bearing here: these
+         tuning tables span every project that has CNV data (FungiDB, PlasmoDB, TriTrypDB
+         today), so without it a PlasmoDB deployment would offer A. fumigatus and return
+         FungiDB transcripts into a PlasmoDB result. -->
+    <sqlQuery name="CNVGene" doNotTest="1"
+              includeProjects="AmoebaDB,CryptoDB,PlasmoDB,ToxoDB,TriTrypDB,FungiDB,PiroplasmaDB,UniDB">
       <column name="internal"/>
       <column name="term"/>
       <sql>
-        SELECT DISTINCT tn.NAME as term
-          , string_agg(o.abbrev, ',') as internal
-        FROM APIDB.DATASOURCE d
-          , SRES.TAXONNAME tn
-          , SRES.EXTERNALDATABASE ed
-          , SRES.EXTERNALDATABASERELEASE edr
-          , STUDY.nodeset s1
-	  , apidb.organism o
-        WHERE lower(d.NAME) like '%copynumbervariations_%'
-          AND tn.TAXON_ID = d.TAXON_ID
-	  AND tn.taxon_id = o.taxon_id
-          AND tn.NAME_CLASS = 'scientific name'
-          AND ed.name = d.name
-          AND edr.VERSION = d.VERSION
-          AND edr.EXTERNAL_DATABASE_ID = ed.EXTERNAL_DATABASE_ID
-          AND s1.EXTERNAL_DATABASE_RELEASE_ID = edr.EXTERNAL_DATABASE_RELEASE_ID
-        GROUP BY tn.name
-        ORDER BY tn.NAME
+        <![CDATA[
+          SELECT DISTINCT organism AS term, organism AS internal
+          FROM apidbtuning.GeneCopyNumbers
+          WHERE (project_id = '@PROJECT_ID@' OR 'UniDB' = '@PROJECT_ID@')
+          ORDER BY term
+        ]]>
+      </sql>
+    </sqlQuery>
+
+    <!-- Organisms with CHROMOSOME ploidy data. Used by SequencesByPloidy, which reads only
+         the chromosome table. Kept separate from CNVGene deliberately: the two sets are
+         identical today, but an organism whose pipeline produced ploidy without gene CNV
+         would otherwise vanish from this search.
+
+         Same project predicate, for the same reason as CNVGene above. -->
+    <sqlQuery name="CNVChr" doNotTest="1"
+              includeProjects="AmoebaDB,TriTrypDB,PlasmoDB,ToxoDB,CryptoDB,FungiDB,PiroplasmaDB,UniDB">
+      <column name="internal"/>
+      <column name="term"/>
+      <sql>
+        <![CDATA[
+          SELECT DISTINCT organism AS term, organism AS internal
+          FROM apidbtuning.ChrCopyNumbers
+          WHERE (project_id = '@PROJECT_ID@' OR 'UniDB' = '@PROJECT_ID@')
+          ORDER BY term
+        ]]>
       </sql>
     </sqlQuery>
 
@@ -604,11 +611,129 @@
         </sqlQuery>
 
 
+    <!--============================-->
+    <!-- with Variations (dnaseq)   -->
+    <!--============================-->
+
+    <!-- Replaces withNgsSNPsTree for the variation searches. Not a copy: the snp
+         original reads apidbtuning.snpstrains, which does not exist in this build.
+         Filters on apidb.datasource's declared type/subtype rather than on a name
+         string convention; apidbtuning.datasetdatasource.category is NULL for all
+         10 dnaseq datasets, so the category idiom used elsewhere is unavailable.
+         internal is the taxon name for selectable leaves and -1 for branch nodes,
+         per the OrganismTree convention. The taxon name is load-bearing:
+         HighSpeedSnpSearchAbstractPlugin looks it up in sres.TaxonName to derive
+         apidb.organism.name_for_filenames, which is the HSSS path's directory
+         segment. See the design doc, sections 2 and 4.1. -->
+    <sqlQuery name="withVariantsTree">
+      <column name="internal"/>
+      <column name="term"/>
+      <column name="parentTerm"/>
+      <sql>
+        <![CDATA[
+          WITH FilterQuery AS (
+            SELECT DISTINCT tn.name AS organism
+            FROM apidb.datasource ds
+            JOIN apidb.organism o  ON o.taxon_id = ds.taxon_id
+            JOIN sres.taxonname tn ON tn.taxon_id = o.taxon_id
+                                  AND tn.name_class = 'scientific name'
+            WHERE ds.type = 'isolates' AND ds.subtype = 'Dna_Seq'
+          )
+          SELECT DISTINCT ot.term, ot.parentterm,
+                 CASE WHEN ot.term = ot.organism THEN ot.term ELSE '-1' END AS internal
+          FROM apidbtuning.organismtree ot
+          JOIN FilterQuery fq ON fq.organism = ot.organism
+          WHERE (ot.project_id = '@PROJECT_ID@' OR 'UniDB' = '@PROJECT_ID@')
+          ORDER BY ot.parentterm, ot.term
+        ]]>
+      </sql>
+    </sqlQuery>
+
+
+    <!-- withVariantsTree, narrowed to organisms whose genome is annotated. For a search
+         that RETURNS genes or transcripts rather than variants: having dnaseq isolates and
+         having an annotated genome are independent facts, and a gene search over an
+         unannotated genome has nothing to return.
+
+         The two lists are identical on genomicsdb_071n - all 62 organisms with an
+         isolates/Dna_Seq datasource are is_annotated_genome = 1 - so this changes no
+         behaviour today. That is the point: it states the precondition the gene searches
+         actually depend on, instead of inheriting one that happens to coincide, so loading
+         dnaseq for an unannotated genome cannot silently break them later.
+
+         Any default paired with this vocabulary (primaryVariantOrganism, apiCommonModel.xml)
+         must be a term of BOTH this query and withVariantsTree. -->
+    <sqlQuery name="withVariantsGenesTree">
+      <column name="internal"/>
+      <column name="term"/>
+      <column name="parentTerm"/>
+      <sql>
+        <![CDATA[
+          WITH FilterQuery AS (
+            SELECT DISTINCT tn.name AS organism
+            FROM apidb.datasource ds
+            JOIN apidb.organism o  ON o.taxon_id = ds.taxon_id
+            JOIN sres.taxonname tn ON tn.taxon_id = o.taxon_id
+                                  AND tn.name_class = 'scientific name'
+            WHERE ds.type = 'isolates' AND ds.subtype = 'Dna_Seq'
+              AND o.is_annotated_genome = 1
+          )
+          SELECT DISTINCT ot.term, ot.parentterm,
+                 CASE WHEN ot.term = ot.organism THEN ot.term ELSE '-1' END AS internal
+          FROM apidbtuning.organismtree ot
+          JOIN FilterQuery fq ON fq.organism = ot.organism
+          WHERE (ot.project_id = '@PROJECT_ID@' OR 'UniDB' = '@PROJECT_ID@')
+          ORDER BY ot.parentterm, ot.term
+        ]]>
+      </sql>
+    </sqlQuery>
+
+
+    <!--===================================-->
+    <!-- with a GeneVariationSummary row   -->
+    <!--===================================-->
+
+    <!-- Scopes GenesByVariantCharacteristics to organisms that actually have a
+         per-gene variation summary. Derived from the tuning table itself rather than
+         from apidb.datasource, so it can never offer an organism the search would
+         return nothing for: if the tuning table gains or loses an organism, this
+         follows automatically.
+
+         Deliberately the same output shape as withGenes - term / parentTerm /
+         string_agg(abbrev) AS internal - because consumers pair it with the
+         multi-pick organismParams.organism and write org_abbrev IN ($$organism$$).
+         A different internal shape would silently change the quoting contract.
+
+         Distinct from withVariantsTree, which scopes the HSSS searches: that one
+         asks "can we run a sample-set computation for this organism" (needs an
+         isolates/Dna_Seq datasource, and yields taxon names for HSSS file paths);
+         this one asks "have we precomputed gene-level statistics". -->
+    <sqlQuery name="withVariantSummary" isCacheable="true">
+      <column name="internal"/>
+      <column name="term"/>
+      <column name="parentTerm"/>
+      <sql>
+        <![CDATA[
+          WITH FilterQuery AS (
+            SELECT DISTINCT organism, org_abbrev AS abbrev
+            FROM ApidbTuning.GeneVariationSummary
+            WHERE (project_id = '@PROJECT_ID@' OR 'UniDB' = '@PROJECT_ID@')
+          )
+          SELECT DISTINCT term, parentTerm, string_agg(fq.abbrev, ', ') AS internal
+          FROM ApidbTuning.OrganismTree ot, FilterQuery fq
+          WHERE ot.organism = fq.organism
+          GROUP BY term, parentTerm
+          ORDER BY parentTerm, term
+        ]]>
+      </sql>
+    </sqlQuery>
+
+
     <!--=======================-->
     <!-- with NGS SNP datasets -->
     <!--=======================-->
 
-    <sqlQuery name="withNgsSNPdatasets" includeProjects="AmoebaDB,CryptoDB,FungiDB,MicrosporidiaDB,PiroplasmaDB,PlasmoDB,TriTrypDB,ToxoDB,UniDB">
+    <sqlQuery name="withNgsSNPdatasets" excludeProjects="%%projectsWithoutVariants%%">
       <column name="internal"/>
       <column name="term"/>
       <sql>
@@ -625,24 +750,6 @@
     <!-- ======================================================== -->
     <!-- ======================================================== -->
 
-    <sqlQuery name="withChromosomesSNPs" includeProjects="PlasmoDB,UniDB">
-      <column name="internal"/>
-      <column name="term"/>
-
-      <sql>
-        SELECT sa.organism as term, sa.organism as internal,count(s.strain) as strain_count
-        FROM apidbtuning.snpchipstrains s, apidbtuning.GenomicSeqAttributes sa, apidb.organism o
-        WHERE sa.organism = s.organism
-          AND sa.chromosome is not null
-          AND (sa.project_id = '@PROJECT_ID@' OR 'UniDB' = '@PROJECT_ID@')
-          AND sa.taxon_id = o.taxon_id
-        GROUP BY sa.organism
-        ORDER BY strain_count desc
-      </sql>
-    </sqlQuery>
-
-
-
     <sqlQuery name="withChromosomesHtsSNPs" excludeProjects="EuPathDB,AmoebaDB,HostDB">
       <column name="internal"/>
       <column name="term"/>
@@ -658,18 +765,6 @@
     </sqlQuery>
 
 
-
-    <sqlQuery name="withSNPs" includeProjects="PlasmoDB,UniDB">
-      <column name="internal"/>
-      <column name="term"/>
-      <sql>
-        SELECT CASE WHEN s.organism like '%strain CL Brener%' THEN 'Trypanosoma cruzi strain CL Brener - Unassigned' ELSE s.organism END as term,
-          s.organism as internal
-        FROM apidbtuning.snpchipstrains s
-        AND (s.project_id = '@PROJECT_ID@' OR 'UniDB' = '@PROJECT_ID@')
-        GROUP BY s.organism
-      </sql>
-    </sqlQuery>
 
 
     <!--===================================================================-->
@@ -763,7 +858,7 @@
     <!-- with genes with epitopes    -->
     <!--===================================================================-->
 
-    <sqlQuery name="withEpitopes"  includeProjects="AmoebaDB,CryptoDB,ToxoDB,PlasmoDB,GiardiaDB,TrichDB,TriTrypDB,PiroplasmaDB,FungiDB,VectorBase,MicrosporidiaDB,UniDB" isCacheable="true">
+    <sqlQuery name="withEpitopes"  includeProjects="AmoebaDB,CryptoDB,ToxoDB,PlasmoDB,GiardiaDB,TrichDB,TriTrypDB,PiroplasmaDB,FungiDB,VectorBase,MicrosporidiaDB,UniDB,HelminthDB" isCacheable="true">
       <column name="internal"/>
       <column name="term"/>
       <column name="parentTerm"/>
@@ -1103,7 +1198,7 @@
     </sqlQuery>
 
 
-  <sqlQuery name="WithSingleCell" includeProjects="TriTrypDB,PlasmoDB,PiroplasmaDB,ToxoDB,CryptoDB,HostDB,UniDB" isCacheable="true">
+  <sqlQuery name="WithSingleCell" includeProjects="VectorBase,TriTrypDB,PlasmoDB,PiroplasmaDB,ToxoDB,CryptoDB,HostDB,UniDB" isCacheable="true">
     <column name="internal"/>
     <column name="term"/>
 
@@ -1136,7 +1231,7 @@
       </sql>
     </sqlQuery>
 
-    <sqlQuery name="OrgsWithNonNuclearGenes" includeProjects="AmoebaDB,PlasmoDB,ToxoDB,FungiDB,HostDB,PiroplasmaDB,VectorBase,UniDB">
+    <sqlQuery name="OrgsWithNonNuclearGenes" includeProjects="AmoebaDB,PlasmoDB,ToxoDB,FungiDB,HostDB,PiroplasmaDB,VectorBase,HelminthDB,UniDB">
       <column name="internal"/>
       <column name="term"/>
       <sql>

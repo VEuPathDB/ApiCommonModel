@@ -1,22 +1,41 @@
 package org.apidb.apicommon.model.datasetInjector;
 
+import java.util.Map;
+
 import org.apidb.apicommon.datasetPresenter.DatasetInjector;
 
 public class Sequences extends DatasetInjector {
+
+  private static final String TRACK_TEMPLATE = "jbrowseAlignedTranscripts";
 
   @Override
   public void injectTemplates() {
 
       setShortAttribution();
+
+      // The dataset class names the organism, so trust that over the name-derived guess:
+      // the latter stops at the first prefix matching an organism, which is the wrong one
+      // when an abbrev prefixes another (lbraMHOMBR75M2904 vs lbraMHOMBR75M2904_2019).
+      String declaredOrganismAbbrev = getPropValue("organismAbbrev");
       setOrganismAbbrevFromDatasetName();
+      if (declaredOrganismAbbrev != null
+          && !declaredOrganismAbbrev.equals(getPropValue("organismAbbrev"))) {
+        setPropValue("organismAbbrev", declaredOrganismAbbrev);
+        setPropValue("organismAbbrevInternal", declaredOrganismAbbrev);
+        Map<String, String> orgProps = getGlobalDatasetProperties().get(
+            getPropValue("projectName") + ":" + declaredOrganismAbbrev + "_RSRC");
+        if (orgProps != null) {
+          setPropValue("organismNameForFiles", orgProps.get("organismNameForFiles"));
+        }
+      }
+
       String organismAbbrevDisplay = getPropValue("organismAbbrevDisplay");
       setPropValue("organismAbbrevDisplay", organismAbbrevDisplay.replace(":", ""));
 
-      injectTemplate("sequenceGBrowseTrack");
+      // A JBrowse config key cannot contain a dot; the urlTemplate keeps the real name.
+      setPropValue("trackLabel", getDatasetName().replace('.', '_'));
 
-      //      setPropValue("gbrowseTrackName", "Sequences_" + getDatasetName() );
-      //      injectTemplate("gbrowseTrackCategory");
-
+      injectTemplate(TRACK_TEMPLATE);
   }
 
   @Override

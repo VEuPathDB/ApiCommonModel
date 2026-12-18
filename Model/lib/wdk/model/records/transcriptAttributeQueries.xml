@@ -57,7 +57,7 @@
       <paramValue name="project_id">HostDB</paramValue>
     </defaultTestParamValues>
 
-    <defaultTestParamValues includeProjects="FungiDB,SchistoDB,UniDB,VectorBase,InitDB">
+    <defaultTestParamValues includeProjects="FungiDB,HelminthDB,UniDB,VectorBase,InitDB">
       <paramValue name="source_id"></paramValue>
       <paramValue name="project_id"></paramValue>
     </defaultTestParamValues>
@@ -251,17 +251,17 @@
              , group_id as orthomcl_name
              , CASE WHEN (ta.transcript_type LIKE 'pseudogen%' OR ta.gene_type LIKE 'pseudogen%' OR ta.so_term_name LIKE 'pseudogen%')
                 THEN 'N/A (orthology not determined for pseudogenes)'
-                WHEN tog.group_id LIKE 'OG%'
-                THEN tog.group_id
+                WHEN gog.group_id LIKE 'OG%'
+                THEN gog.group_id
                 WHEN ta.gene_type LIKE 'protein%'
                 THEN 'N/A (orthology not determined because protein is too short or has too many stop codons)'
                 ELSE 'N/A (orthology not determined for transcripts that are not protein-coding)'
                END AS gene_orthomcl_name
              , CASE WHEN (ta.transcript_type LIKE 'pseudogen%' OR ta.gene_type LIKE 'pseudogen%' OR ta.so_term_name LIKE 'pseudogen%')
                 THEN 'N/A (orthology not determined for pseudogenes)'
-                WHEN tog.group_id LIKE 'OG%'
+                WHEN gog.group_id LIKE 'OG%'
                         THEN '<a href="https://orthomcl.org/orthomcl/app/record/group/'
-                  || tog.group_id || '" target="_blank">' || tog.group_id || '</a>'
+                  || gog.group_id || '" target="_blank">' || gog.group_id || '</a>'
                 WHEN ta.gene_type LIKE 'protein%'
                 THEN 'N/A (orthology not determined because protein is too short or has too many stop codons)'
                 ELSE 'N/A (orthology not determined for transcripts that are not protein-coding)'
@@ -270,7 +270,7 @@
 	     , gene_ortholog_number
              , ec_numbers_derived
             FROM webready.TranscriptAttributes_p ta
-            LEFT JOIN webready.TranscriptOrthologGroup tog on ta.source_id = tog.source_id 
+            LEFT JOIN webready.GeneOrthologGroup gog on ta.gene_source_id = gog.gene_id 
             WHERE ta.org_abbrev IN (%%PARTITION_KEYS%%)
               ]]>
       </sql>
@@ -299,7 +299,7 @@
       <column name="gene_transcript_count"/>
       <column name="cyc_gene_id" sortingColumn="gene_source_id"/>
       <column name="cyc_db" sortingColumn="organism_full"
-              excludeProjects="AmoebaDB,MicrosporidiaDB,FungiDB,HostDB,UniDB,VectorBase,InitDB,PiroplasmaDB"/>
+              excludeProjects="HelminthDB,AmoebaDB,MicrosporidiaDB,FungiDB,HostDB,UniDB,VectorBase,InitDB,PiroplasmaDB"/>
       <!-- column name="gene_total_hts_snps"/ -->
       <!-- column name="gene_hts_nonsynonymous_snps"/ -->
       <!-- column name="gene_hts_synonymous_snps"/ -->
@@ -335,7 +335,6 @@
       <column name="so_term_name"/>
       <column name="so_term_definition"/>
       <column name="so_version"/>
-      <column name="anticodon"/>
       <column name="external_db_name"/>
       <column name="external_db_version"/>
       <column name="chromosome" sortingColumn="chromosome_order_num"/>
@@ -384,7 +383,7 @@
           'TOXO'
         ]]>
       </sqlParamValue>
-      <sqlParamValue name="cyc_db" includeProjects="CryptoDB,GiardiaDB,TrichDB,TriTrypDB,AmoebaDB,MicrosporidiaDB,FungiDB,HostDB,SchistoDB,UniDB,VectorBase,InitDB,PiroplasmaDB">
+      <sqlParamValue name="cyc_db" includeProjects="HelminthDB,CryptoDB,GiardiaDB,TrichDB,TriTrypDB,AmoebaDB,MicrosporidiaDB,FungiDB,HostDB,UniDB,VectorBase,InitDB,PiroplasmaDB">
         <![CDATA[
           CASE WHEN regexp_like (organism, '^\w+ parvum ') THEN 'cparvum' ELSE 'hominis' END
         ]]>
@@ -429,7 +428,6 @@
                bfmv.sequence_id, bfmv.organism as organism_full,
                species AS genus_species, bfmv.ncbi_tax_id,
                bfmv.so_id, bfmv.so_term_name, bfmv.so_term_definition, bfmv.so_version,
-               bfmv.anticodon, -- CHECK
                bfmv.external_db_name, bfmv.external_db_version,
                &&organismTexts&&
                CASE WHEN chromosome_order_num is null THEN 'Not Assigned'
@@ -467,9 +465,7 @@
                replace(bfmv.predicted_go_id_component, 'GO_', 'GO:') as predicted_go_id_component,
                replace(bfmv.predicted_go_id_function, 'GO_', 'GO:') as predicted_go_id_function,
                replace(bfmv.predicted_go_id_process, 'GO_', 'GO:') as predicted_go_id_process
-          FROM apidbtuning.TranscriptAttributes bfmv
-         -- FROM webready.TranscriptAttributes_p bfmv
-         -- WHERE bfmv.org_abbrev in (%%PARTITxxxxxxxION_KEYS%%)
+          FROM apidbtuning.TranscriptAttributes bfmv --use tuning table here because with lots of partitions webready tbl was slo
         ]]>
       </sql>
     </sqlQuery>
@@ -589,6 +585,65 @@ ELSE 'N/A' end as apollo_link_out
             </sql>
         </sqlQuery>
 
+        <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
+        <!-- Genetic variation summary, gene-level, for the RESULTS view.   -->
+        <!--                                                              -->
+        <!-- Genes and transcripts are a special case: the tabular results -->
+        <!-- view is TranscriptRecordClass while the record page is        -->
+        <!-- GeneRecordClass. So this is the sortable/filterable subset of -->
+        <!-- the same underlying tuning table that geneAttributeQueries.   -->
+        <!-- VariationSummary feeds to the record page - not a duplicate   -->
+        <!-- for its own sake.                                            -->
+        <!--                                                              -->
+        <!-- Uses the GUARDED pi_n_pi_s_snpeff (>= 5 synonymous sites),    -->
+        <!-- deliberately: a gene resting on 2 synonymous sites would      -->
+        <!-- otherwise top every descending sort. The record page shows the -->
+        <!-- ungated value with its denominator instead.                   -->
+        <!--++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-->
+
+        <!-- MicrosporidiaDB added: must match GeneAttributes.VariationSummary's own
+             includeProjects (geneAttributeQueries.xml), which explains why. These are
+             the attributes GeneQuestions.GenesByVariantCharacteristics summarizes, so
+             this list must cover that question's scope. -->
+        <sqlQuery name="GeneVariationSummary"
+                  includeProjects="UniDB,PlasmoDB,ToxoDB,PiroplasmaDB,AmoebaDB,CryptoDB,TriTrypDB,FungiDB,MicrosporidiaDB">
+            <column name="source_id"/>
+            <column name="gene_source_id"/>
+            <column name="project_id"/>
+            <column name="gene_total_variants"/>
+            <column name="gene_variants_per_kb"/>
+            <column name="gene_variants_impact_high"/>
+            <column name="gene_variants_lof"/>
+            <column name="gene_variants_lof_common"/>
+            <column name="gene_variants_missense_common"/>
+            <column name="gene_pi_per_site"/>
+            <column name="gene_pi_n_pi_s"/>
+            <column name="gene_variation_call_rate"/>
+            <column name="gene_variation_strains_sampled"/>
+            <sql>
+            <![CDATA[
+               SELECT ta.source_id
+                    , ta.gene_source_id
+                    , ta.project_id
+                    , gvs.total_variants           AS gene_total_variants
+                    , gvs.variants_per_kb          AS gene_variants_per_kb
+                    , gvs.n_impact_high            AS gene_variants_impact_high
+                    , gvs.n_lof                    AS gene_variants_lof
+                    , gvs.n_lof_common             AS gene_variants_lof_common
+                    , gvs.n_missense_common        AS gene_variants_missense_common
+                    , gvs.pi_per_site_cds          AS gene_pi_per_site
+                    , gvs.pi_n_pi_s_snpeff         AS gene_pi_n_pi_s
+                    , gvs.avg_call_rate            AS gene_variation_call_rate
+                    , gvs.max_called_strain_count  AS gene_variation_strains_sampled
+               FROM webready.TranscriptAttributes_p ta
+               LEFT JOIN apidbtuning.GeneVariationSummary gvs
+                      ON gvs.gene_source_id = ta.gene_source_id
+                     AND gvs.project_id     = ta.project_id
+               WHERE ta.org_abbrev IN (%%PARTITION_KEYS%%)
+            ]]>
+            </sql>
+        </sqlQuery>
+
         <sqlQuery name="GenomicSequenceLength" >
             <column name="source_id"/>
             <column name="gene_source_id"/>
@@ -619,9 +674,8 @@ ELSE 'N/A' end as apollo_link_out
           SELECT ta.source_id, ta.gene_source_id, ta.project_id,
                  s.sequence AS protein_sequence
           FROM  webready.TranscriptAttributes_p ta
-            LEFT JOIN webready.ProteinSequence_p s ON ta.org_abbrev = s.org_abbrev and ta.protein_source_id = s.source_id
+            LEFT JOIN webready.ProteinSequence_p s ON ta.protein_source_id = s.source_id AND s.org_abbrev IN (%%PARTITION_KEYS%%)
           WHERE ta.org_abbrev in (%%PARTITION_KEYS%%)
-            AND s.org_abbrev IN (%%PARTITION_KEYS%%)
         ]]>
       </sql>
     </sqlQuery>
@@ -676,9 +730,9 @@ ELSE 'N/A' end as apollo_link_out
           SELECT ta.source_id, ta.gene_source_id, ta.project_id,
             s.sequence AS transcript_sequence
           FROM webready.TranscriptAttributes_p ta
-            LEFT JOIN webready.TranscriptSequence_p s ON s.source_id = ta.source_id
+            LEFT JOIN webready.TranscriptSequence_p s ON s.source_id = ta.source_id AND s.org_abbrev IN (%%PARTITION_KEYS%%)
+
           WHERE ta.org_abbrev in (%%PARTITION_KEYS%%)
-            AND s.org_abbrev IN (%%PARTITION_KEYS%%)
         ]]>
       </sql>
     </sqlQuery>
@@ -725,9 +779,8 @@ ELSE 'N/A' end as apollo_link_out
           SELECT ta.source_id, ta.gene_source_id, ta.project_id,
                  s.sequence AS cds
           FROM  webready.TranscriptAttributes_p ta
-            LEFT JOIN webready.CodingSequence_p s ON ta.source_id = s.source_id
+            LEFT JOIN webready.CodingSequence_p s ON ta.source_id = s.source_id AND s.org_abbrev IN (%%PARTITION_KEYS%%)
           WHERE ta.org_abbrev in (%%PARTITION_KEYS%%)
-            AND s.org_abbrev IN (%%PARTITION_KEYS%%)
         ]]>
       </sql>
     </sqlQuery>
@@ -1287,11 +1340,12 @@ ELSE 'N/A' end as apollo_link_out
                  (
                    SELECT ta.project_id, ta.source_id, ta.gene_source_id, img.image_uri, image_type,
                           string_agg(note, '; ') AS note,
-                          CASE img.image_uri WHEN null THEN 'none' ELSE 'true' END as is_visible, ta.organism
-                   FROM (SELECT na_feature_id, image_uri, image_type, replace(note, 'GO term: ', '') as note
-                         FROM apidb.nafeatureimage) img,webready.TranscriptAttributes_p ta
-                   WHERE ta.gene_na_feature_id = img.na_feature_id
-                     AND ta.org_abbrev IN (%%PARTITION_KEYS%%)
+                          CASE WHEN img.image_uri IS NULL THEN 'none' ELSE 'true' END as is_visible, ta.organism
+                   FROM webready.TranscriptAttributes_p ta
+                     LEFT OUTER JOIN (SELECT na_feature_id, image_uri, image_type, replace(note, 'GO term: ', '') as note
+                                      FROM apidb.nafeatureimage) img
+                       ON ta.gene_na_feature_id = img.na_feature_id
+                   WHERE ta.org_abbrev IN (%%PARTITION_KEYS%%)
                    GROUP BY ta.project_id, ta.source_id, ta.gene_source_id, img.image_uri, image_type, ta.organism
                  ) t1
                  GROUP BY project_id, gene_source_id, source_id, note, is_visible, organism
@@ -1326,11 +1380,12 @@ ELSE 'N/A' end as apollo_link_out
                   END AS image_uri
                 , display_order
                 , organism
-              FROM (
+              FROM webready.TranscriptAttributes_p ta
+                LEFT OUTER JOIN (
                   SELECT na_feature_id, image_uri, display_order FROM apidb.nafeatureimage
-                ) img, webready.TranscriptAttributes_p ta
-              WHERE ta.gene_na_feature_id = img.na_feature_id
-                AND ta.org_abbrev IN (%%PARTITION_KEYS%%)
+                ) img
+                  ON ta.gene_na_feature_id = img.na_feature_id
+              WHERE ta.org_abbrev IN (%%PARTITION_KEYS%%)
             ) t1
             GROUP BY project_id, gene_source_id, source_id, organism
           ) t

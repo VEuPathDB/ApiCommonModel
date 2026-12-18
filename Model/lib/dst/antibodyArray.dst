@@ -165,7 +165,7 @@ prop=antibodyArrayWdkAttributes
         </propertyList>
 
          <attributesList
-              summary="organism,gene_product,effectSize,pValue"
+              summary="organism,gene_product,effectSize,pValue,adjustedPValue"
               sorting="effectSize desc" />
   <!-- TO ADD  ${antibodyArrayWdkAttributes} -->
 
@@ -197,8 +197,9 @@ A positive value indicates higher abundance in the Comparison group; a negative 
 <br><br>
 
 <u>P-value</u>: Limma computes both a raw p-value and a Benjamini-Hochberg adjusted p-value for each protein.
-The volcano plot is drawn using the <b>raw p-value</b> (on a &minus;log10 scale), and the p-value threshold you set on the plot is also applied to the raw p-value.
-Adjusted p-values are available in the mouse-over tooltip for each point on the volcano plot.
+The volcano plot is always drawn using the <b>raw p-value</b> (on a &minus;log10 scale). By default the p-value threshold you set is also applied to the raw p-value.
+Tick <i>Use adjusted p-value</i> to apply the threshold to the adjusted p-value instead; the threshold line cannot be drawn on the plot in that case, but points are still highlighted and genes still filtered accordingly.
+Adjusted p-values are also available in the mouse-over tooltip for each point on the volcano plot and as a column in the results table.
 A lower p-value (raw or adjusted) indicates a more statistically confident call.
 
 <br><br>
@@ -223,6 +224,56 @@ Note that changing the sample subset will reset any group assignments you have a
                   <property name="type">float</property>
                 </reporter>
           </columnAttribute>
+           <columnAttribute name="adjustedPValue" displayName="Adjusted P-Value" align="center">
+                <reporter name="histogram" displayName="Histogram" scopes=""
+                  implementation="org.gusdb.wdk.model.report.reporter.HistogramAttributeReporter">
+                  <description>Display the histogram of the values of this attribute</description>
+                  <property name="type">float</property>
+                </reporter>
+          </columnAttribute>
         </dynamicAttributes>
     </question>
+>templateTextEnd<
+
+[templateStart]
+name=antibodyArrayEdaGeneTableSql
+anchorFile=ApiCommonModel/Model/lib/wdk/model/records/geneTableQueries.xml
+prop=datasetName
+prop=edaStudyStableId
+prop=edaEntityAbbrev
+>templateTextStart<
+               UNION
+               SELECT '${datasetName}' AS dataset_name , string_value AS source_id
+               FROM eda.ATTRIBUTEvalue_${edaStudyStableId}_${edaEntityAbbrev} av
+               WHERE av.attribute_stable_id = 'VEUPATHDB_GENE_ID'
+>templateTextEnd<
+
+
+[templateStart]
+name=antibodyArrayDataTableGeneTableSql
+anchorFile=ApiCommonModel/Model/lib/wdk/model/records/geneTableQueries.xml
+prop=datasetName
+prop=edaStudyStableId
+prop=edaEntityAbbrev
+>templateTextStart<
+-- UNION ALL, not UNION: a measurement is identified by its sample, and two
+-- samples may legitimately record the same intensity for the same gene. Under
+-- UNION those rows collapse into one and the table silently loses data.
+UNION ALL
+SELECT genes.gene AS gene,
+       anc.sample_stable_id AS sample,
+       av.number_value AS value,
+       '${datasetName}' AS dataset_id
+FROM eda.attributevalue_${edaStudyStableId}_${edaEntityAbbrev} av,
+     -- The measurement entity is a child of the sample entity: the value lives
+     -- here, but the identity of what was measured lives one level up.
+     eda.ancestors_${edaStudyStableId}_${edaEntityAbbrev} anc,
+     (SELECT av.${edaEntityAbbrev}_stable_id, MIN(gi.gene) AS gene
+      FROM eda.attributevalue_${edaStudyStableId}_${edaEntityAbbrev} av
+      JOIN apidbtuning.GeneId gi ON gi.id = av.string_value
+      WHERE av.attribute_stable_id = 'VEUPATHDB_GENE_ID'
+      GROUP BY av.${edaEntityAbbrev}_stable_id) genes
+WHERE av.attribute_stable_id = 'NORMALIZED_INTENSITY'
+  AND av.${edaEntityAbbrev}_stable_id = genes.${edaEntityAbbrev}_stable_id
+  AND anc.${edaEntityAbbrev}_stable_id = av.${edaEntityAbbrev}_stable_id
 >templateTextEnd<

@@ -2,6 +2,7 @@ package ApiCommonModel::Model::JBrowseTrackConfig::TrackConfig;
 use base qw(ApiCommonModel::Model::JBrowseTrackConfig::JBrowseBaseConfig);
 
 use ApiCommonModel::Model::JBrowseTrackConfig::DatasetConfig;
+use ApiCommonModel::Model::JBrowseConfigRelease::Validate;
 
 use strict;
 use warnings;
@@ -38,10 +39,26 @@ sub setHeight {$_[0]->{height} = $_[1]}
 sub getBorderColor {$_[0]->{border_color}}
 sub setBorderColor {$_[0]->{border_color} = $_[1]}
 
+# JBrowse 2's feature fill (displays[0].encoding.color.value): a CSS colour or a veupathJexl
+# call. Separate from the JBrowse 1 colour so neither application's output can leak into the other.
+sub getJBrowse2Color {$_[0]->{jbrowse2_color}}
+sub setJBrowse2Color {$_[0]->{jbrowse2_color} = $_[1]}
+
+# The UTR boxes' paint over that fill (displays[0].utrs.encoding.color.value), same value rules.
+sub getJBrowse2UtrColor {$_[0]->{jbrowse2_utr_color}}
+sub setJBrowse2UtrColor {$_[0]->{jbrowse2_utr_color} = $_[1]}
+
+# The details panel's extra fields (formatDetails.feature): a veupathJexl call returning them.
+sub getJBrowse2FeatureDetails {$_[0]->{jbrowse2_feature_details}}
+sub setJBrowse2FeatureDetails {$_[0]->{jbrowse2_feature_details} = $_[1]}
+
 sub getDisplayName {$_[0]->{display_name}}
 sub setDisplayName {$_[0]->{display_name} = $_[1]}
 
 # this is the track description if we need one
+sub getSequenceType {$_[0]->{sequence_type} || 'genome'}
+sub setSequenceType {$_[0]->{sequence_type} = $_[1]}
+
 sub getDescription {$_[0]->{description}}
 sub setDescription {$_[0]->{description} = $_[1]}
 
@@ -66,12 +83,15 @@ sub new {
     $self->setId($args->{id});
 
     $self->setColor($args->{color});
+    $self->setJBrowse2Color($args->{jbrowse2_color});
+    $self->setJBrowse2UtrColor($args->{jbrowse2_utr_color});
     $self->setHeight($args->{height});
 
 #    $self->setStoreType($args->{store});
     $self->setStore($args->{store});
 
     $self->setDescription($args->{description});
+    $self->setSequenceType($args->{sequence_type});
 
     # These are optional
     $self->setGeneLegend($args->{gene_legend});
@@ -201,7 +221,8 @@ sub getJBrowseObject{
 
     if(ref($store) eq 'ApiCommonModel::Model::JBrowseTrackConfig::GFFStore' ||
         ref($store) eq 'ApiCommonModel::Model::JBrowseTrackConfig::BigWigStore' ||
-	ref($store) eq 'ApiCommonModel::Model::JBrowseTrackConfig::BedStore') {
+	ref($store) eq 'ApiCommonModel::Model::JBrowseTrackConfig::BedStore' ||
+        ref($store) eq 'ApiCommonModel::Model::JBrowseTrackConfig::AuxiliaryGFFStore') {
 	my $query = $store->getQuery();
         my $urlTemplate = $store->getUrlTemplate();
         $jbrowseObject->{urlTemplate}= $urlTemplate if($urlTemplate);
@@ -224,6 +245,8 @@ sub getJBrowseObject{
 
 
 
+my %JBROWSE2_FEATURE_ADAPTERS = (Gff3TabixAdapter => 1, BedTabixAdapter => 1);
+
 sub getJBrowse2Object {
     my $self = shift;
 
@@ -239,6 +262,9 @@ sub getJBrowse2Object {
     my $trackId = $self->getLabel();
 
     my $store = $self->getStore();
+    unless($store) {
+        die ref($self) . " '" . ($self->getLabel() // '') . "' has no jbrowse2 store\n";
+    }
     my $storeType = $store->getStoreType();
 
     # JBrowse 2 does not work with REST Store
@@ -271,11 +297,16 @@ sub getJBrowse2Object {
         die "missing a required property (id, storeType, label, displayType, trackType, category)";
     }
 
+    if(!$trackType && $JBROWSE2_FEATURE_ADAPTERS{$storeType}) {
+        $trackType = 'FeatureTrack';
+        $displayType ||= 'LinearBasicDisplay';
+    }
+
     my $jbrowseObject = {type => $trackType,
                          trackId => $trackId,
                          name => $name,
                          category => \@categoryHierarchy,
-                         adapter => { type => $storeType },
+                         adapter => { type => $storeType, %{$store->getJBrowse2Locations()} },
                          assemblyNames =>  [ $datasetConfig->getOrganismAbbrev() ],
                          displays => []
 
@@ -283,7 +314,13 @@ sub getJBrowse2Object {
 
     if($displayType) {
         $jbrowseObject->{displays}->[0] = {type => $displayType};
+        my $color = $self->getJBrowse2Color();
+        $jbrowseObject->{displays}->[0]->{encoding}->{color} = {value => $color} if(defined($color));
+        my $utrColor = $self->getJBrowse2UtrColor();
+        $jbrowseObject->{displays}->[0]->{utrs}->{encoding}->{color} = {value => $utrColor} if(defined($utrColor));
     }
+    my $featureDetails = $self->getJBrowse2FeatureDetails();
+    $jbrowseObject->{formatDetails} = {feature => $featureDetails} if(defined($featureDetails));
     $jbrowseObject->{metadata} = $metadata if($metadata);
 
     return $jbrowseObject;
@@ -298,6 +335,109 @@ sub getApolloObject {
     die "Abstract method 'apollo' must be implemented by subclass";
 }
 
+# "jexl:<name>(feature, '<arg>', ...)": one VEuPathDBDisplay call with literal string arguments,
+# the only jexl shape the validator admits. Dies on anything else rather than emit it.
+sub veupathJexl {
+    my ($class, $name, @args) = @_;
+
+    die "Not a VEuPathDBDisplay jexl function: $name\n"
+        unless($ApiCommonModel::Model::JBrowseConfigRelease::Validate::JEXL_FUNCTIONS{$name});
+    foreach my $arg (@args) {
+        die "jexl argument for $name is not a plain literal: $arg\n" if($arg =~ /['\\\n]/);
+    }
+
+    return "jexl:$name(" . join(', ', 'feature', map { "'$_'" } @args) . ")";
+}
+
+# The JBrowse 2 track contract, applied once to every class's object so no subclass
+# can drift from it: trackId <assembly>_<dataset>_<variant>, displayId <trackId>-<type>,
+# assemblyNames [<assembly>], where <assembly> is the public abbrev (+ _protein). A JBrowse 1 shaped object is left for the validator.
+sub applyJBrowse2Contract {
+    my ($self, $object) = @_;
+
+    return $object unless(ref($object) eq 'HASH' && !exists($object->{storeClass}));
+
+    my $assemblyName = $self->getJBrowse2AssemblyName();
+    my $trackId = $self->makeJBrowse2TrackId($assemblyName);
+
+    $object->{trackId} = $trackId if(defined($trackId));
+    $object->{assemblyNames} = [$assemblyName];
+
+    foreach my $display (@{$object->{displays} || []}) {
+        next unless(ref($display) eq 'HASH' && $display->{type} && defined($trackId));
+        $display->{displayId} = "${trackId}-$display->{type}";
+    }
+
+    return $object;
+}
+
+# Protein-coordinate tracks belong to the organism's protein assembly, <abbrev>_protein.
+sub getJBrowse2AssemblyName {
+    my ($self) = @_;
+
+    my $abbrev = $self->getPublicOrganismAbbrev();
+    return undef unless(defined($abbrev));
+    return $self->getSequenceType() eq 'protein' ? "${abbrev}_protein" : $abbrev;
+}
+
+sub makeJBrowse2TrackId {
+    my ($self, $assemblyName) = @_;
+
+    my $label = $self->getLabel();
+    return undef unless(defined($label) && length($label));
+
+    my $datasetConfig = $self->getDatasetConfigObj();
+    my $datasetName = $datasetConfig ? $datasetConfig->getDatasetName() : undef;
+
+    my $id = _trackIdToken($label);
+    if($datasetName && index($id, _trackIdToken($datasetName)) < 0) {
+        $id = _trackIdToken($datasetName) . "_$id";
+    }
+    return $id unless(defined($assemblyName));
+
+    my $abbrev = $self->getPublicOrganismAbbrev();
+    $id =~ s/^\Q${abbrev}\E_// if($assemblyName ne $abbrev && index($id, "${assemblyName}_") != 0);
+    $id = "${assemblyName}_$id" if(index($id, "${assemblyName}_") != 0);
+
+    return $id;
+}
+
+sub _trackIdToken {
+    my ($text) = @_;
+    $text =~ s/\s+-\s+/_/g;
+    $text =~ s/[^A-Za-z0-9_.-]+/_/g;
+    $text =~ s/_{2,}/_/g;
+    $text =~ s/^[_.-]+|_+$//g;
+    return $text;
+}
+
+my %PUBLIC_ABBREV_CACHE;
+
+# The assembly is named for the PUBLIC abbrev; producers hand over the internal one.
+sub getPublicOrganismAbbrev {
+    my ($self) = @_;
+
+    my $datasetConfig = $self->getDatasetConfigObj();
+    my $internal = $datasetConfig ? $datasetConfig->getOrganismAbbrev() : undef;
+    return undef unless(defined($internal));
+
+    $PUBLIC_ABBREV_CACHE{$internal} = _readPublicOrganismAbbrev($internal)
+        unless(exists($PUBLIC_ABBREV_CACHE{$internal}));
+
+    return $PUBLIC_ABBREV_CACHE{$internal};
+}
+
+sub _readPublicOrganismAbbrev {
+    my ($internal) = @_;
+
+    my $file = "$ENV{GUS_HOME}/lib/jbrowse/auto_generated/$internal/datasetAndPresenterProps.conf";
+    open(my $fh, '<', $file) or die "Cannot read public abbrev for $internal from $file: $!";
+    while(my $line = <$fh>) {
+        return $1 if($line =~ /^organism::publicOrganismAbbrev=(\S+)/);
+    }
+    die "No organism::publicOrganismAbbrev in $file";
+}
+
 sub getConfigurationObject {
     my $self = shift;
     my $applicationType = $self->getApplicationType();
@@ -306,7 +446,7 @@ sub getConfigurationObject {
         return $self->getJBrowseObject();
     }
     elsif($applicationType eq 'jbrowse2') {
-        return $self->getJBrowse2Object();
+        return $self->applyJBrowse2Contract($self->getJBrowse2Object());
     }
 
     elsif($applicationType eq 'apollo') {

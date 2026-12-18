@@ -7,6 +7,7 @@ use lib "$ENV{GUS_HOME}/lib/perl";
 use DBI;
 use Getopt::Long qw(GetOptions);
 use Data::Dumper;
+use Time::HiRes qw(usleep);
 use EbrcModelCommon::Model::tmUtils;
 use ApiCommonModel::Model::Pubmed;
 use XML::Simple;
@@ -32,7 +33,7 @@ my $dbh = EbrcModelCommon::Model::tmUtils::getDbHandle($instance, $schema, $prop
 
 my $xmlParser = new XML::Simple();
 my $props = $xmlParser->XMLin($propfile);
-my $apiKey = $props->{ncbiApiKey};
+my $apiKey = $props->{ncbiEutilsApiKey};
 
 
 
@@ -52,7 +53,7 @@ $dbh->{PrintError} = 0;
 $dbh->{RaiseError} = 0;
 my $rtn = $dbh->do(<<SQL);
   insert into Pubmed$suffix (pubmed_id, title, authors, doi)
-  select pubmed_id, title, authors, doi
+  select pubmed_id, title, authors, NULLIF(trim(doi), '')
   from Pubmed
 SQL
 $dbh->commit();
@@ -132,6 +133,9 @@ while (@pmids) {
   # iterate through list, match up PubMed data, and insert
   foreach my $pmid (@chunkOfPmids) {
     my $doi = $pubmed->getDoi($pmid);
+    # getDoi returns '' when there is none (an Oracle-era NULL stand-in);
+    # Postgres keeps '' distinct from NULL, so store NULL.
+    $doi = undef if !defined $doi || $doi =~ /^\s*$/;
     my $title = $pubmed->getTitle($pmid);
     my $authors = $pubmed->getAuthors($pmid);
 
@@ -141,6 +145,10 @@ while (@pmids) {
     print STDERR "Inserted $insertCount PubMed records\n"
       unless ($insertCount % 1000);
   }
+
+  # nap before the next chunk, to observe NCBI's 10 request-per-second limit
+  usleep(100000)
+    if @pmids;
 }
 
 print STDERR "Inserted $insertCount PubMed records\n"

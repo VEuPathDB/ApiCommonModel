@@ -98,28 +98,23 @@ prop=datasetName
 prop=datasetDisplayName
 prop=shortAttribution
 prop=summary
-prop=hasCNVData
 >templateTextStart<
 dnaseq::${datasetName}::datasetName=${datasetName}
 dnaseq::${datasetName}::datasetDisplayName=${datasetDisplayName}
 dnaseq::${datasetName}::shortAttribution=${shortAttribution}
 dnaseq::${datasetName}::summary=${summary}
-dnaseq::${datasetName}::hasCNVData=${hasCNVData}
 dnaseq::${datasetName}::category=Genetic Variation
 dnaseq::${datasetName}::yScalePosition=left
 dnaseq::${datasetName}::chunkSizeLimit=50000000
 dnaseq::${datasetName}::subCategory=DNA-Seq
 >templateTextEnd<
 
-[templateStart]
-name=jbrowseDnaSeqSampleBuildProps
-anchorFile=ApiCommonModel/Model/lib/jbrowse/auto_generated/${organismAbbrev}/datasetAndPresenterProps.conf
-prop=organismAbbrev
-prop=datasetName
-prop=sampleName
->templateTextStart<
-dnaseq::${datasetName}::sampleNames::${sampleName}=${sampleName}
->templateTextEnd<
+# NOTE: there is deliberately no per-sample dnaseq template. The sample list, and which
+# measures each sample has, are read from the webservices tree at request time by
+# JbrowseDnaSeqTracks.pm - the pipeline that writes those files is the only thing that
+# knows them, and LOH in particular exists only for diploid organisms. hasCNVData is
+# likewise not emitted: presenters still declare it but _normalisedCoverage.bw is now
+# written regardless, so the flag no longer describes the data.
 
 [templateStart]
 name=jbrowseChipChipExperSampleBuildProps
@@ -246,20 +241,19 @@ prop=datasetDisplayName
 prop=featureType
 prop=summary
 prop=shortAttribution
+prop=organismNameForFiles
 >templateTextStart<
 [tracks.spliceSites_${datasetName}]
-query.feature=domain:spliceSites
-query.edName='${datasetName}'
-query.featType='Splice Site'
-query.minCntPerMill=0
 category=Gene Models
 key=${datasetDisplayName} - Splice Sites
-storeClass=JBrowse/Store/SeqFeature/REST
-baseUrl=/a/service/jbrowse
+storeClass=JBrowse/Store/SeqFeature/GFF3Tabix
+urlTemplate=/a/service/jbrowse/store?data=${organismNameForFiles}/genomeBrowser/gff/spliceSites.gff.gz
+featureTransform=function() { return function(features) { var out = []; features.forEach(function(f) { var subs = (f.get('subfeatures') || []).filter(function(s) { return s.get('ext_db_name') == '${datasetName}'; }); if (subs.length) { var t = 0; subs.forEach(function(s) { t += Number(s.get('total_count_per_million')); }); f.set('subfeatures', subs); f.set('total_count_per_million', Math.round(t * 100) / 100); out.push(f); } }); return out.map(function(f) { var n = (f.get('subfeatures') || []).length || 1; f.set('name', (f.get('gene_id') || (f.get('start') + 1)) + '(' + n + ')'); return f; }); }; }
 type=JBrowse/View/Track/CanvasFeatures
 glyph=EbrcTracks/View/FeatureGlyph/Diamond
 metadata.subcategory=Splice Sites
 metadata.trackType=Segments
+metadata.dataset=${datasetDisplayName}
 metadata.description=${summary}
 metadata.attribution=${shortAttribution}
 fmtMetaValue_Dataset=function() { return datasetLinkByDatasetName("${datasetName}", "${datasetDisplayName}"); }
@@ -269,6 +263,7 @@ style.strandArrow=false
 onClick.content={spliceSiteTitleFxn}
 menuTemplate+=json:{"label": "View Details", "content": "{spliceSiteTitleFxn}"}
 maxFeatureScreenDensity=0.01
+style.featureScale=0.02
 region_feature_densities=true
 
 >templateTextEnd<
@@ -353,3 +348,42 @@ metadata.description=Export domains predicted by ExportPred
 >templateTextEnd<
 
 
+
+
+# Aligned transcripts (datasetClass transcript_sequences). The workflow BLATs the
+# dataset's transcript FASTA onto the genome and writes an indexed GFF under
+# <organismNameForFiles>/alignedTranscripts/gff/. One pipeline step writes every one
+# of these files, so they all have the same shape: blat_transcript parents, blat_align
+# children, and column 3 "veupathdb" throughout. Hence one template, with subParts
+# naming that type. The glyph must be Segments: ProcessedTranscript defaults subParts
+# to CDS/UTR types, which this GFF never contains, so it would draw no blocks at all.
+# trackLabel is datasetName with dots replaced, because a JBrowse config key may not
+# contain one; the urlTemplate keeps the real dataset name.
+
+[templateStart]
+name=jbrowseAlignedTranscripts
+anchorFile=ApiCommonModel/Model/lib/jbrowse/auto_generated/${organismAbbrev}/tracks.conf
+prop=organismAbbrev
+prop=organismNameForFiles
+prop=datasetName
+prop=trackLabel
+prop=datasetDisplayName
+>templateTextStart<
+[tracks.${trackLabel}]
+category=Gene Models
+key=${datasetDisplayName}
+storeClass=JBrowse/Store/SeqFeature/GFF3Tabix
+urlTemplate=/a/service/jbrowse/store?data=${organismNameForFiles}/alignedTranscripts/gff/${datasetName}/${datasetName}.gff.gz
+subParts=veupathdb
+type=JBrowse/View/Track/CanvasFeatures
+glyph=JBrowse/View/FeatureGlyph/Segments
+style.color={alternateTranscriptColor}
+style.label=function(feature){ return feature.get("transcriptid"); }
+metadata.subcategory=Transcripts
+metadata.trackType=Processed Transcript
+metadata.dataset=${datasetDisplayName}
+fmtMetaValue_Dataset=function() { return datasetLinkByDatasetName("${datasetName}", "${datasetDisplayName}"); }
+onClick.content={sequenceTitleFxn}
+menuTemplate+=json:{"label": "View Details", "content": "{sequenceTitleFxn}"}
+
+>templateTextEnd<
