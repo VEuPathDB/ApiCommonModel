@@ -1,6 +1,7 @@
 use strict;
 use warnings;
-use Test::More tests => 3;
+use Test::More tests => 4;
+use JSON;
 use lib $ENV{GUS_HOME} . "/lib/perl";
 use ApiCommonModel::Model::JbrowseOrgSpecificNaTracks;
 
@@ -18,7 +19,7 @@ use ApiCommonModel::Model::JbrowseOrgSpecificNaTracks;
 my $confFile = "$ENV{GUS_HOME}/lib/jbrowse/auto_generated/tgonME49/datasetAndPresenterProps.conf";
 
 SKIP: {
-  skip "requires a built gus_home with tgonME49's generated conf ($confFile not found)", 3
+  skip "requires a built gus_home with tgonME49's generated conf ($confFile not found)", 4
     unless -e $confFile;
 
   open(my $fh, '<', $confFile) or die "Cannot open $confFile: $!";
@@ -45,4 +46,6 @@ SKIP: {
 
   is_deeply(\@leaked, [], "no internal-only/superseded datasets leak into the combined plot")
     or diag("leaked: @leaked");
+
+  ok(JSON::is_bool($result->{tracks}[0]{showTooltips}), "showTooltips is a JSON boolean, not a string");
 }

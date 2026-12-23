@@ -2,6 +2,7 @@ package ApiCommonModel::Model::JBrowseTrackConfig::ReferenceSequenceTrackConfig;
 use base qw(ApiCommonModel::Model::JBrowseTrackConfig::Segments);
 use strict;
 use warnings;
+use JSON;
 
 use ApiCommonModel::Model::JBrowseTrackConfig::FastaStore;
 
@@ -41,8 +42,8 @@ sub getJBrowseObject {
 
     my $jbrowseObject = $self->SUPER::getJBrowseObject();
     $jbrowseObject->{urlTemplate} = $self->getUrl();
-    $jbrowseObject->{useAsRefSeqStore} = "true";
-    $jbrowseObject->{unsafePopup} = "true";
+    $jbrowseObject->{useAsRefSeqStore} = JSON::true;
+    $jbrowseObject->{unsafePopup} = JSON::true;
 
     return $jbrowseObject;
 }

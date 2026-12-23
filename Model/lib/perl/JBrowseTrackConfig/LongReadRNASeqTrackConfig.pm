@@ -2,6 +2,7 @@ package ApiCommonModel::Model::JBrowseTrackConfig::LongReadRNASeqTrackConfig;
 use base qw(ApiCommonModel::Model::JBrowseTrackConfig::Segments);
 use strict;
 use warnings;
+use JSON;
 
 use ApiCommonModel::Model::JBrowseTrackConfig::GFFStore;
 
@@ -71,7 +72,7 @@ sub getJBrowseObject{
 	$jbrowseObject->{transcriptType} = "transcript";
         $jbrowseObject->{topLevelFeatures} = "transcript";
         $jbrowseObject->{subParts} = "exon"; 
-        $jbrowseObject->{impliedUTRs} = "JSON::true";
+        $jbrowseObject->{impliedUTRs} = JSON::true;
         $jbrowseObject->{topLevelFeaturesPercent} =  33;       
 #	$jbrowseObject->{onClick} = {action => "iframeDialog", hideIframeDialogUrl =>  "JSON::true", url => $url};        
         $jbrowseObject->{menuTemplate} = [{label =>  "View Details", content => "{longReadRnaSeqGffDetails}"},];
