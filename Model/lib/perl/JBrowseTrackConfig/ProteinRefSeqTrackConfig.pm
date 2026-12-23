@@ -3,6 +3,7 @@ use base qw(ApiCommonModel::Model::JBrowseTrackConfig::Segments);
 use strict;
 use warnings;
 
+use JSON;
 use ApiCommonModel::Model::JBrowseTrackConfig::FastaStore;
 
 sub getGlyph {$_[0]->{glyph} }
@@ -49,8 +50,8 @@ sub getJBrowseObject{
     $jbrowseObject->{seqType} = "protein";
     $jbrowseObject->{useAsRefSeqStore} = "true";
     $jbrowseObject->{unsafePopup} = "true";
-    $jbrowseObject->{showReverseStrand} = "false";
-    $jbrowseObject->{showTranslation} = "false";
+    $jbrowseObject->{showReverseStrand} = JSON::false;
+    $jbrowseObject->{showTranslation} = JSON::false;
     $jbrowseObject->{proteinColorScheme} = "colorblind";
 
     return $jbrowseObject;
