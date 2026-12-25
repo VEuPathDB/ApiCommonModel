@@ -2,6 +2,7 @@ package ApiCommonModel::Model::JBrowseTrackConfig::SignalPeptideTrackConfig;
 use base qw(ApiCommonModel::Model::JBrowseTrackConfig::Segments);
 use strict;
 use warnings;
+use JSON;
 
 use ApiCommonModel::Model::JBrowseTrackConfig::GFFStore;
 
@@ -70,7 +71,7 @@ sub getJBrowseObject{
 
     my $jbrowseObject = $self->SUPER::getJBrowseObject();
 #    $jbrowseObject->{subParts} = JSON::true;
-    $jbrowseObject->{unsafePopup} = "JSON::true";
+    $jbrowseObject->{unsafePopup} = JSON::true;
     $jbrowseObject->{subParts} = ["n-region","h-region","c-region"];
     $jbrowseObject->{topLevelFeatures} = ["SIGNAL","signal_peptide"];
     return $jbrowseObject;

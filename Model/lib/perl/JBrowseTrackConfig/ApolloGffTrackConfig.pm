@@ -2,6 +2,7 @@ package ApiCommonModel::Model::JBrowseTrackConfig::ApolloGffTrackConfig;
 use base qw(ApiCommonModel::Model::JBrowseTrackConfig::GffTrack);
 use strict;
 use warnings;
+use JSON;
 
 use ApiCommonModel::Model::JBrowseTrackConfig::RestStore;
 
@@ -52,7 +53,7 @@ sub getJBrowseObject{
 
         my $jbrowseObject = $self->SUPER::getJBrowseObject();
 
-        $jbrowseObject->{impliedUTRs} = "JSON::true";
+        $jbrowseObject->{impliedUTRs} = JSON::true;
 
     return $jbrowseObject;
 }

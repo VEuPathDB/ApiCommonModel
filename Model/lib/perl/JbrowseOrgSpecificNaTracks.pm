@@ -3,6 +3,7 @@ package ApiCommonModel::Model::JbrowseOrgSpecificNaTracks;
 use strict;
 use lib $ENV{GUS_HOME} . "/lib/perl";
 
+use JSON;
 use ApiCommonModel::Model::JBrowseTrackConfig::ReferenceSequenceTrackConfig;
 use ApiCommonModel::Model::JBrowseTrackConfig::UnifiedMassSpecTrackConfig;
 use ApiCommonModel::Model::JBrowseTrackConfig::ScaffoldsTrackConfig;
@@ -281,7 +282,7 @@ sub addMergedRnaSeq {
     my $alignment = {
       storeClass     => "MultiBigWig/Store/SeqFeature/MultiBigWig",
       urlTemplates   => \@urlArray,
-      showTooltips   => "true",
+      showTooltips   => JSON::true,
       key            => "${genomeName} combined RNAseq plot",
       label          => "${genomeName} combined RNAseq plot",
       type           => "MultiBigWig/View/Track/MultiWiggle/MultiXYPlot",

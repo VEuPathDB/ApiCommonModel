@@ -48,8 +48,8 @@ sub getJBrowseObject{
     my $jbrowseObject = $self->SUPER::getJBrowseObject();
     $jbrowseObject->{urlTemplate} = $self->getUrl();
     $jbrowseObject->{seqType} = "protein";
-    $jbrowseObject->{useAsRefSeqStore} = "true";
-    $jbrowseObject->{unsafePopup} = "true";
+    $jbrowseObject->{useAsRefSeqStore} = JSON::true;
+    $jbrowseObject->{unsafePopup} = JSON::true;
     $jbrowseObject->{showReverseStrand} = JSON::false;
     $jbrowseObject->{showTranslation} = JSON::false;
     $jbrowseObject->{proteinColorScheme} = "colorblind";

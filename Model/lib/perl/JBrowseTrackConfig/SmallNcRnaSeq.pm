@@ -3,6 +3,7 @@ use base qw(ApiCommonModel::Model::JBrowseTrackConfig::TrackConfig);
 
 use strict;
 use warnings;
+use JSON;
 
 use ApiCommonModel::Model::JBrowseTrackConfig::BamStore;
 
@@ -49,7 +50,7 @@ sub getJBrowseObject{
 
     my $jbrowseObject = $self->SUPER::getJBrowseObject();
 
-    $jbrowseObject->{unsafePopup} = "JSON::true";
+    $jbrowseObject->{unsafePopup} = JSON::true;
 
     $jbrowseObject->{yScalePosition} = $self->getYScalePosition();
 
